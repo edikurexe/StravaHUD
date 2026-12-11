@@ -1028,7 +1028,7 @@ class HudRenderer {
         u: Float,
         showCard: Boolean
     ) {
-        if (showCard && cardOpacity > 0.01f) {
+        if (config.showMiniMapCard && cardOpacity > 0.01f) {
             drawGlassCard(canvas, left, top, left + width, top + height, 22f * u, cardOpacity, u)
         }
 
@@ -1110,8 +1110,8 @@ class HudRenderer {
         // Small "N" north indicator in top-right corner of map
         labelPaint.textAlign = Paint.Align.RIGHT
         labelPaint.textSize = 15f * u
-        labelPaint.color = Color.argb(180, 255, 255, 255)
-        canvas.drawText("N ▲", left + width - 12f * u, top + 20f * u, labelPaint)
+        labelPaint.color = Color.argb(225, 255, 255, 255)
+        drawCrispText(canvas, "N ▲", left + width - 12f * u, top + 20f * u, labelPaint)
     }
 
     private fun drawElevationGraphCard(

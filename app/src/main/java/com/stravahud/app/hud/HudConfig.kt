@@ -62,5 +62,6 @@ data class HudConfig(
     val cardOpacity: Float = 0.72f,
     val maxGaugeSpeedKmh: Float = 60f,
     val highContrastDaylight: Boolean = true,
-    val daylightScrim: Boolean = true
+    val daylightScrim: Boolean = true,
+    val showMiniMapCard: Boolean = false
 )

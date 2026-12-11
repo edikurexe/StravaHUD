@@ -806,6 +806,11 @@ fun WidgetsTuningTab(
             WidgetSwitchRow("Mini-Map Rute GPS + Titik Bergerak", cfg.showMiniMap) {
                 vm.updateHudConfig { c -> c.copy(showMiniMap = it) }
             }
+            if (cfg.showMiniMap) {
+                WidgetSwitchRow("Bingkai Kotak Minimap (Opsional)", cfg.showMiniMapCard) {
+                    vm.updateHudConfig { c -> c.copy(showMiniMapCard = it) }
+                }
+            }
             WidgetSwitchRow("Grafik Elevasi / Speed Curve", cfg.showElevationGraph) {
                 vm.updateHudConfig { c -> c.copy(showElevationGraph = it) }
             }
