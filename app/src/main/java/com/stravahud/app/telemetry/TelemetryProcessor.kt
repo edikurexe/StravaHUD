@@ -212,7 +212,7 @@ object TelemetryProcessor {
         val avgSpeed = totalDistanceM / durationSec
 
         val projection = computeMapProjection(lats, lons)
-        val mapPoints = downsampleMapPoints(lats, lons, projection, maxCount = 320)
+        val (mapPoints, mapPointTimes) = downsampleMapPoints(lats, lons, times, projection, maxCount = 320)
         val elevProfile = buildElevationProfile(points, minEle, maxEle, sampleCount = 160)
         val gradeProfile = buildGradeProfile(points, sampleCount = 160)
         val speedProfile = buildSpeedProfile(points, maxSpeed, sampleCount = 160)
@@ -236,6 +236,7 @@ object TelemetryProcessor {
             startEpochMs = startEpochMs,
             mapProjection = projection,
             mapPoints = mapPoints,
+            mapPointTimes = mapPointTimes,
             elevationProfile = elevProfile,
             gradeProfile = gradeProfile,
             speedProfile = speedProfile,
@@ -286,9 +287,10 @@ object TelemetryProcessor {
     private fun downsampleMapPoints(
         lats: DoubleArray,
         lons: DoubleArray,
+        times: DoubleArray,
         projection: MapProjection,
         maxCount: Int
-    ): List<Pair<Float, Float>> {
+    ): Pair<List<Pair<Float, Float>>, DoubleArray> {
         val validIndices = IntArray(lats.size)
         var validCount = 0
         for (i in lats.indices) {
@@ -296,21 +298,27 @@ object TelemetryProcessor {
                 validIndices[validCount++] = i
             }
         }
-        if (validCount == 0) return emptyList()
+        if (validCount == 0) return Pair(emptyList(), DoubleArray(0))
         if (validCount <= maxCount) {
-            return List(validCount) { k ->
+            val pts = ArrayList<Pair<Float, Float>>(validCount)
+            val ptTimes = DoubleArray(validCount)
+            for (k in 0 until validCount) {
                 val idx = validIndices[k]
-                projection.project(lats[idx], lons[idx])
+                pts.add(projection.project(lats[idx], lons[idx]))
+                ptTimes[k] = times[idx]
             }
+            return Pair(pts, ptTimes)
         }
-        val result = ArrayList<Pair<Float, Float>>(maxCount)
+        val pts = ArrayList<Pair<Float, Float>>(maxCount)
+        val ptTimes = DoubleArray(maxCount)
         val step = (validCount - 1).toDouble() / (maxCount - 1)
         for (i in 0 until maxCount) {
             val k = min(validCount - 1, (i * step).toInt())
             val idx = validIndices[k]
-            result.add(projection.project(lats[idx], lons[idx]))
+            pts.add(projection.project(lats[idx], lons[idx]))
+            ptTimes[i] = times[idx]
         }
-        return result
+        return Pair(pts, ptTimes)
     }
 
     private fun buildElevationProfile(

@@ -1039,27 +1039,66 @@ class HudRenderer {
         val drawW = (width - pad * 2f).coerceAtLeast(10f)
         val drawH = (height - pad * 2f).coerceAtLeast(10f)
 
-        // Full route track path (single clean full map — no messy overlapping trails!)
+        // 1. Full route dark outline casing (single crisp full map silhouette)
         pathA.reset()
         for (i in pts.indices) {
             val px = left + pad + pts[i].first * drawW
             val py = top + pad + pts[i].second * drawH
             if (i == 0) pathA.moveTo(px, py) else pathA.lineTo(px, py)
         }
-
-        // Dark outline under route for crisp daylight contrast
         strokePaint.color = Color.argb(if (highContrastActive) 210 else 160, 0, 0, 0)
         strokePaint.strokeWidth = 8.8f * u
         canvas.drawPath(pathA, strokePaint)
 
-        // Crisp solid full-map route line
-        strokePaint.color = Color.argb(242, 255, 255, 255)
-        strokePaint.strokeWidth = 4.4f * u
-        canvas.drawPath(pathA, strokePaint)
-
-        // Current position glowing halo + accent ring + bright core dot
+        // Find exact timestamp-matched index on the downsampled mapPoints (prevents jumping/collisions on pauses!)
         val curX = left + pad + frame.mapNormX * drawW
         val curY = top + pad + frame.mapNormY * drawH
+        val ptTimes = track.mapPointTimes
+        val completedIdx = if (ptTimes.size == pts.size && ptTimes.isNotEmpty()) {
+            var lo = 0
+            var hi = ptTimes.lastIndex
+            if (frame.timeSec < ptTimes[0]) {
+                -1
+            } else {
+                while (lo < hi) {
+                    val mid = (lo + hi + 1) ushr 1
+                    if (ptTimes[mid] <= frame.timeSec) lo = mid else hi = mid - 1
+                }
+                lo
+            }
+        } else {
+            ((pts.size - 1) * frame.progress).toInt().coerceIn(0, pts.lastIndex)
+        }
+
+        // 2. Remaining (unvisited) route AHEAD of the dot in crisp white (no overlap with passed trail!)
+        if (completedIdx < pts.lastIndex) {
+            pathA.reset()
+            pathA.moveTo(curX, curY)
+            for (i in (completedIdx + 1)..pts.lastIndex) {
+                val px = left + pad + pts[i].first * drawW
+                val py = top + pad + pts[i].second * drawH
+                pathA.lineTo(px, py)
+            }
+            strokePaint.color = Color.argb(190, 255, 255, 255)
+            strokePaint.strokeWidth = 4.4f * u
+            canvas.drawPath(pathA, strokePaint)
+        }
+
+        // 3. Passed (completed) route BEHIND the dot in crisp accent/orange color
+        if (completedIdx >= 0) {
+            pathB.reset()
+            for (i in 0..completedIdx) {
+                val px = left + pad + pts[i].first * drawW
+                val py = top + pad + pts[i].second * drawH
+                if (i == 0) pathB.moveTo(px, py) else pathB.lineTo(px, py)
+            }
+            pathB.lineTo(curX, curY)
+            strokePaint.color = config.accent.colorInt
+            strokePaint.strokeWidth = 4.6f * u
+            canvas.drawPath(pathB, strokePaint)
+        }
+
+        // 4. Current position glowing halo + accent ring + bright core dot
         val ac = config.accent.colorInt
         accentFillPaint.color = Color.argb(110, Color.red(ac), Color.green(ac), Color.blue(ac))
         canvas.drawCircle(curX, curY, 15f * u, accentFillPaint)

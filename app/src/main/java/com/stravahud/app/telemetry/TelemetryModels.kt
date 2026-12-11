@@ -117,6 +117,7 @@ data class TelemetryTrack(
     val startEpochMs: Long,
     val mapProjection: MapProjection,
     val mapPoints: List<Pair<Float, Float>>,
+    val mapPointTimes: DoubleArray = DoubleArray(0),
     val elevationProfile: FloatArray,
     val gradeProfile: FloatArray = FloatArray(0),
     val speedProfile: FloatArray = FloatArray(0),
