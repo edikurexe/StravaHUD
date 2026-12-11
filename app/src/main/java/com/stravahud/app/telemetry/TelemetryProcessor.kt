@@ -170,6 +170,12 @@ object TelemetryProcessor {
         var hasHr = false
         var hasCad = false
         var hasPower = false
+        var maxPower = 0
+        var powerSum = 0L
+        var powerCount = 0
+        var maxCadence = 0
+        var cadenceSum = 0L
+        var cadenceCount = 0
 
         for (i in 0 until n) {
             val r = sorted[i]
@@ -179,8 +185,22 @@ object TelemetryProcessor {
             if (ele < minEle) minEle = ele
             if (ele > maxEle) maxEle = ele
             if (r.heartRateBpm != null) hasHr = true
-            if (r.cadenceRpm != null) hasCad = true
-            if (r.powerWatts != null) hasPower = true
+            if (r.cadenceRpm != null) {
+                hasCad = true
+                if (r.cadenceRpm > maxCadence) maxCadence = r.cadenceRpm
+                if (r.cadenceRpm > 0) {
+                    cadenceSum += r.cadenceRpm
+                    cadenceCount++
+                }
+            }
+            if (r.powerWatts != null) {
+                hasPower = true
+                if (r.powerWatts > maxPower) maxPower = r.powerWatts
+                if (r.powerWatts > 0) {
+                    powerSum += r.powerWatts
+                    powerCount++
+                }
+            }
 
             points.add(
                 TelemetryPoint(
@@ -211,11 +231,24 @@ object TelemetryProcessor {
         val totalDistanceM = points.last().distanceM
         val avgSpeed = totalDistanceM / durationSec
 
+        val avgPower = if (powerCount > 0) (powerSum / powerCount).toInt() else 0
+        val avgCadence = if (cadenceCount > 0) (cadenceSum / cadenceCount).toInt() else 0
+
         val projection = computeMapProjection(lats, lons)
         val (mapPoints, mapPointTimes) = downsampleMapPoints(lats, lons, times, projection, maxCount = 320)
         val elevProfile = buildElevationProfile(points, minEle, maxEle, sampleCount = 160)
         val gradeProfile = buildGradeProfile(points, sampleCount = 160)
         val speedProfile = buildSpeedProfile(points, maxSpeed, sampleCount = 160)
+        val (powerProfile, powerRawProfile) = if (hasPower) {
+            buildPowerProfiles(points, maxPower, sampleCount = 160)
+        } else {
+            Pair(FloatArray(0), FloatArray(0))
+        }
+        val (cadenceProfile, cadenceRawProfile) = if (hasCad) {
+            buildCadenceProfiles(points, maxCadence, sampleCount = 160)
+        } else {
+            Pair(FloatArray(0), FloatArray(0))
+        }
         val highlights = detectHighlights(points)
         val kmSplits = computeKmSplits(points)
 
@@ -230,6 +263,10 @@ object TelemetryProcessor {
             minElevationM = minEle,
             maxElevationM = maxEle,
             totalElevationGainM = points.last().elevationGainM,
+            maxPowerWatts = maxPower,
+            avgPowerWatts = avgPower,
+            maxCadenceRpm = maxCadence,
+            avgCadenceRpm = avgCadence,
             hasGps = hasGps,
             hasHeartRate = hasHr,
             hasCadence = hasCad,
@@ -241,6 +278,10 @@ object TelemetryProcessor {
             elevationProfile = elevProfile,
             gradeProfile = gradeProfile,
             speedProfile = speedProfile,
+            powerProfile = powerProfile,
+            powerRawProfile = powerRawProfile,
+            cadenceProfile = cadenceProfile,
+            cadenceRawProfile = cadenceRawProfile,
             highlights = highlights,
             kmSplits = kmSplits
         )
@@ -378,6 +419,54 @@ object TelemetryProcessor {
             arr[i] = (points[cursor].speedMps / ceiling).toFloat().coerceIn(0f, 1f)
         }
         return arr
+    }
+
+    private fun buildPowerProfiles(
+        points: List<TelemetryPoint>,
+        maxPowerWatts: Int,
+        sampleCount: Int
+    ): Pair<FloatArray, FloatArray> {
+        val norm = FloatArray(sampleCount)
+        val raw = FloatArray(sampleCount)
+        val ceiling = maxPowerWatts.coerceAtLeast(150).toFloat()
+        val maxTime = points.last().timeSec.coerceAtLeast(1.0)
+        var cursor = 0
+        var lastKnown = 0f
+        for (i in 0 until sampleCount) {
+            val t = (i.toDouble() / (sampleCount - 1)) * maxTime
+            while (cursor < points.lastIndex - 1 && points[cursor + 1].timeSec < t) {
+                cursor++
+            }
+            val pwr = points[cursor].powerWatts?.toFloat() ?: lastKnown
+            lastKnown = pwr
+            raw[i] = pwr
+            norm[i] = (pwr / ceiling).coerceIn(0f, 1f)
+        }
+        return Pair(norm, raw)
+    }
+
+    private fun buildCadenceProfiles(
+        points: List<TelemetryPoint>,
+        maxCadenceRpm: Int,
+        sampleCount: Int
+    ): Pair<FloatArray, FloatArray> {
+        val norm = FloatArray(sampleCount)
+        val raw = FloatArray(sampleCount)
+        val ceiling = maxCadenceRpm.coerceAtLeast(110).toFloat()
+        val maxTime = points.last().timeSec.coerceAtLeast(1.0)
+        var cursor = 0
+        var lastKnown = 0f
+        for (i in 0 until sampleCount) {
+            val t = (i.toDouble() / (sampleCount - 1)) * maxTime
+            while (cursor < points.lastIndex - 1 && points[cursor + 1].timeSec < t) {
+                cursor++
+            }
+            val cad = points[cursor].cadenceRpm?.toFloat() ?: lastKnown
+            lastKnown = cad
+            raw[i] = cad
+            norm[i] = (cad / ceiling).coerceIn(0f, 1f)
+        }
+        return Pair(norm, raw)
     }
 
     private fun detectHighlights(points: List<TelemetryPoint>): List<TrackHighlight> {

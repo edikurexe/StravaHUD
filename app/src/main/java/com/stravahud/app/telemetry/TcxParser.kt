@@ -92,7 +92,7 @@ object TcxParser {
                             "heartratebpm" -> inHeartRate = false
                             "cadence", "runcadence" -> curCad = value.toDoubleOrNull()?.toInt()
                             "speed" -> curSpeed = value.toDoubleOrNull()
-                            "watts" -> curPower = value.toDoubleOrNull()?.toInt()
+                            "watts", "power" -> curPower = value.toDoubleOrNull()?.toInt()
                             "trackpoint" -> {
                                 val ts = curTimeMs ?: (points.lastOrNull()?.epochMs?.plus(1000L) ?: 0L)
                                 points.add(

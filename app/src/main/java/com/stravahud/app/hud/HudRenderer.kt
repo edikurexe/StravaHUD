@@ -103,6 +103,7 @@ class HudRenderer {
         }
 
         when (config.preset) {
+            HudPreset.PRO_PELOTON_POWER -> drawProPelotonPower(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.INSTA360_DUAL_ARC -> drawInsta360DualArc(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.INSTA360_SPORT -> drawInsta360Sport(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.GARMIN_VIRB -> drawGarminVirb(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
@@ -1133,6 +1134,22 @@ class HudRenderer {
         u: Float,
         showCard: Boolean
     ) {
+        when (config.graphMetricMode) {
+            GraphMetricMode.POWER -> {
+                drawPowerCurveGraph(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard)
+                return
+            }
+            GraphMetricMode.CADENCE -> {
+                drawCadenceCurveGraph(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard)
+                return
+            }
+            GraphMetricMode.SPEED -> {
+                drawSpeedCurveCard(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard)
+                return
+            }
+            GraphMetricMode.AUTO, GraphMetricMode.ELEVATION -> Unit
+        }
+
         if (showCard && cardOpacity > 0.01f) {
             drawGlassCard(canvas, left, top, left + width, top + height, 18f * u, cardOpacity, u)
         }
@@ -1994,6 +2011,22 @@ class HudRenderer {
         cardOpacity: Float,
         u: Float
     ) {
+        when (config.graphMetricMode) {
+            GraphMetricMode.POWER -> {
+                drawPowerCurveGraph(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard = true)
+                return
+            }
+            GraphMetricMode.CADENCE -> {
+                drawCadenceCurveGraph(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard = true)
+                return
+            }
+            GraphMetricMode.SPEED -> {
+                drawSpeedCurveCard(canvas, left, top, width, height, track, frame, config, cardOpacity, u, showCard = true)
+                return
+            }
+            GraphMetricMode.AUTO, GraphMetricMode.ELEVATION -> Unit
+        }
+
         drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
         val profile = track.elevationProfile
         if (profile.size < 2) return
@@ -2432,6 +2465,7 @@ class HudRenderer {
                 if (config.showBiometrics) {
                     frame.heartRateBpm?.let { add("♥ $it BPM (Z${hrZoneIndex(it)})") }
                     frame.runningCadenceSpm?.let { add("$it SPM") }
+                    frame.powerWatts?.let { add("⚡ ${it}W") }
                 }
                 if (config.showTripStats) {
                     add("+${formatElev(frame.elevationGainM, config.unit)}${config.unit.shortElev.lowercase()}")
@@ -2760,11 +2794,11 @@ class HudRenderer {
             }
         }
 
-        // Above Broadcast Ticker: Signature KM SPLIT BAR CHART!
+        // Above Broadcast Ticker: Signature KM SPLIT BAR CHART (or chosen Power/Cadence/Speed graph)
         if (config.showElevationGraph) {
             val splitH = (if (isPortrait) 108f else 112f) * u
             val splitTop = tickerTop - 12f * u - splitH
-            if (track.kmSplits.isNotEmpty()) {
+            if (config.graphMetricMode == GraphMetricMode.AUTO && track.kmSplits.isNotEmpty()) {
                 drawKmSplitsCard(canvas, margin, splitTop, fullW, splitH, track, frame, config, tickerOpacity, u)
             } else {
                 drawElevationGraphCard(canvas, margin, splitTop, fullW, splitH, track, frame, config, tickerOpacity, u, showCard = true)
@@ -2987,6 +3021,637 @@ class HudRenderer {
             val climbH = (if (isPortrait) 108f else 118f) * u
             drawClimbProGraph(canvas, margin, cursorBottom - climbH, fullW, climbH, track, frame, config, tileOpacity, u)
         }
+    }
+
+    // =========================================================================
+    // CYCLING PRO PRESET: PRO PELOTON / POWER METER HUD (Power Zone Graph + Cadence Dial/Graph)
+    // =========================================================================
+    private fun drawProPelotonPower(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 34f * u
+        val bottomY = h - (if (isPortrait) h * 0.085f else margin)
+        val fullW = w - margin * 2f
+        val gap = 12f * u
+        val panelOpacity = if (cardOpacity <= 0.01f) 0f else (cardOpacity + 0.14f).coerceAtMost(0.92f)
+        val ftp = config.ftpWatts.coerceIn(100, 500)
+        val curWatts = frame.powerWatts ?: 0
+        val pZone = powerZoneIndex(curWatts, ftp)
+        val pZoneCol = if (frame.powerWatts != null) powerZoneColor(pZone) else config.accent.colorInt
+
+        // Top-Left: Broadcast Power Zone + FTP Pill
+        if (config.showCompassClock) {
+            val pillText = if (frame.powerWatts != null) {
+                "${powerZoneName(pZone)}  •  FTP ${ftp}W  •  ${formatClock(frame.epochMs)}"
+            } else {
+                "PRO PELOTON  •  ${cardinalFromDeg(frame.headingDeg)}  •  ${formatClock(frame.epochMs)}"
+            }
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 18f * u
+            val pillW = (valuePaint.measureText(pillText) + 52f * u).coerceAtMost(w - margin * 2f)
+            val pillH = 44f * u
+            drawGlassCard(canvas, margin, margin, margin + pillW, margin + pillH, 10f * u, panelOpacity, u)
+            accentFillPaint.color = pZoneCol
+            canvas.drawCircle(margin + 22f * u, margin + pillH * 0.5f, 7f * u, accentFillPaint)
+            valuePaint.color = Color.WHITE
+            drawCrispText(canvas, pillText, margin + 36f * u, margin + pillH * 0.67f, valuePaint)
+        }
+
+        // Top-Right: Clean Route Minimap
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 190f else 205f) * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, panelOpacity, u, showCard = false)
+        }
+
+        var cursorBottom = bottomY
+
+        // 1. Bottom Structured 4-Column Trip & Speed Bar
+        if (config.showTripStats) {
+            val stripH = (if (isPortrait) 92f else 88f) * u
+            val stripTop = cursorBottom - stripH
+            drawGlassCard(canvas, margin, stripTop, w - margin, cursorBottom, 14f * u, panelOpacity, u)
+
+            val pad = 18f * u
+            val innerW = (fullW - pad * 2f).coerceAtLeast(120f * u)
+            val colW = innerW / 4f
+            val rowY = stripTop + (if (isPortrait) 26f else 28f) * u
+            val valSz = (if (isPortrait) 24f else 28f) * u
+            val lblSz = (if (isPortrait) 12.5f else 13.5f) * u
+
+            drawStatCell(
+                canvas,
+                margin + pad,
+                rowY,
+                config.unit.shortSpeed,
+                formatPrimarySpeed(frame, config.unit),
+                lblSz,
+                valSz,
+                config.accent.colorInt,
+                u
+            )
+            drawStatCell(
+                canvas,
+                margin + pad + colW,
+                rowY,
+                "DISTANCE",
+                "${formatDistance(frame, config.unit)} ${config.unit.shortDist}",
+                lblSz,
+                valSz,
+                Color.WHITE,
+                u
+            )
+            drawStatCell(
+                canvas,
+                margin + pad + colW * 2f,
+                rowY,
+                "GRADE",
+                formatGrade(frame.gradePercent),
+                lblSz,
+                valSz,
+                gradeColor(frame.gradePercent),
+                u
+            )
+            val col4Label = if (frame.heartRateBpm != null && config.showBiometrics) "HEART RATE" else "TIME"
+            val col4Val = if (frame.heartRateBpm != null && config.showBiometrics) {
+                "♥ ${frame.heartRateBpm}"
+            } else {
+                formatElapsed(frame.timeSec)
+            }
+            val col4Color = if (frame.heartRateBpm != null && config.showBiometrics) {
+                hrZoneColor(hrZoneIndex(frame.heartRateBpm))
+            } else {
+                Color.WHITE
+            }
+            drawStatCell(
+                canvas,
+                margin + pad + colW * 3f,
+                rowY,
+                col4Label,
+                col4Val,
+                lblSz,
+                valSz,
+                col4Color,
+                u
+            )
+            cursorBottom = stripTop - gap
+        }
+
+        // 2. Hero Power Meter Card + Circular Cadence Sweet-Spot Dial
+        if (config.showSpeedometer || config.showBiometrics) {
+            val heroH = (if (isPortrait) 184f else 174f) * u
+            val heroTop = cursorBottom - heroH
+            val dialSize = heroH
+            val powerW = (fullW - dialSize - gap).coerceAtLeast(180f * u)
+
+            // Left: Pro Power Meter Broadcast Card (Giant Watts + Zone Badge + 6-Zone Bar + Avg/Max)
+            drawGlassCard(canvas, margin, heroTop, margin + powerW, cursorBottom, 16f * u, panelOpacity, u)
+            accentFillPaint.color = pZoneCol
+            rectF.set(margin, heroTop + 10f * u, margin + 8f * u, cursorBottom - 10f * u)
+            canvas.drawRoundRect(rectF, 4f * u, 4f * u, accentFillPaint)
+
+            val px = margin + 22f * u
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 14f * u
+            labelPaint.color = Color.argb(210, 220, 230, 245)
+            drawCrispText(canvas, "POWER METER", px, heroTop + 26f * u, labelPaint)
+
+            // Solid Zone Badge top-right of Power card
+            if (frame.powerWatts != null) {
+                val badgeText = "Z$pZone"
+                val bw = 54f * u
+                val bh = 28f * u
+                val br = margin + powerW - 14f * u
+                accentFillPaint.color = pZoneCol
+                rectF.set(br - bw, heroTop + 12f * u, br, heroTop + 12f * u + bh)
+                canvas.drawRoundRect(rectF, 7f * u, 7f * u, accentFillPaint)
+                labelPaint.textAlign = Paint.Align.CENTER
+                labelPaint.textSize = 15f * u
+                labelPaint.color = if (pZone == 4) Color.BLACK else Color.WHITE
+                canvas.drawText(badgeText, br - bw * 0.5f, heroTop + 31f * u, labelPaint)
+            }
+
+            // Giant Watt Readout
+            val pwrStr = frame.powerWatts?.toString() ?: "--"
+            setDropShadow(bigNumPaint, u)
+            bigNumPaint.textAlign = Paint.Align.LEFT
+            bigNumPaint.color = Color.WHITE
+            bigNumPaint.textSize = (if (isPortrait) 68f else 74f) * u
+            drawCrispText(canvas, pwrStr, px, heroTop + (if (isPortrait) 96f else 98f) * u, bigNumPaint)
+            val pw = bigNumPaint.measureText(pwrStr)
+            clearDropShadow(bigNumPaint)
+
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 24f * u
+            labelPaint.color = pZoneCol
+            drawCrispText(canvas, " W", px + pw + 2f * u, heroTop + (if (isPortrait) 92f else 94f) * u, labelPaint)
+
+            // Avg / Max Power sub-row
+            val avgP = frame.avgPowerWatts?.let { "${it}W" } ?: "--"
+            val maxP = frame.maxPowerWatts?.let { "${it}W" } ?: "--"
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 14.5f * u
+            labelPaint.color = Color.argb(215, 220, 232, 248)
+            drawCrispText(canvas, "AVG $avgP   •   MAX $maxP", px, heroTop + (if (isPortrait) 128f else 124f) * u, labelPaint)
+
+            // 6-Zone Power Segmented Bar (Z1..Z6)
+            val barLeft = px
+            val barRight = margin + powerW - 16f * u
+            val barTop = cursorBottom - 26f * u
+            val barH = 12f * u
+            val segGap = 4f * u
+            val segW = ((barRight - barLeft) - segGap * 5f) / 6f
+            val activeZ = if (frame.powerWatts != null) pZone else 0
+            for (z in 1..6) {
+                val sl = barLeft + (z - 1) * (segW + segGap)
+                val col = powerZoneColor(z)
+                val alpha = if (activeZ > 0 && z <= activeZ) 240 else 65
+                accentFillPaint.color = Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col))
+                rectF.set(sl, barTop, sl + segW, barTop + barH)
+                canvas.drawRoundRect(rectF, 4f * u, 4f * u, accentFillPaint)
+            }
+
+            // Right: Circular Cadence Sweet-Spot Dial (RPM)
+            drawCadenceDial(canvas, w - margin - dialSize, heroTop, dialSize, frame, config, panelOpacity, u)
+
+            cursorBottom = heroTop - gap
+        }
+
+        // 3. Dual Live Graphs: Power Zone Curve + Cadence Sweet-Spot Curve!
+        if (config.showElevationGraph) {
+            if (isPortrait) {
+                val cadH = 76f * u
+                val cadTop = cursorBottom - cadH
+                drawCadenceCurveGraph(canvas, margin, cadTop, fullW, cadH, track, frame, config, panelOpacity, u, showCard = true)
+
+                val pwrH = 88f * u
+                val pwrTop = cadTop - gap - pwrH
+                drawPowerCurveGraph(canvas, margin, pwrTop, fullW, pwrH, track, frame, config, panelOpacity, u, showCard = true)
+            } else {
+                val graphH = 104f * u
+                val graphTop = cursorBottom - graphH
+                val pwrW = (fullW - gap) * 0.54f
+                val cadW = fullW - gap - pwrW
+                drawPowerCurveGraph(canvas, margin, graphTop, pwrW, graphH, track, frame, config, panelOpacity, u, showCard = true)
+                drawCadenceCurveGraph(canvas, margin + pwrW + gap, graphTop, cadW, graphH, track, frame, config, panelOpacity, u, showCard = true)
+            }
+        }
+    }
+
+    // =========================================================================
+    // POWER METER & CADENCE GRAPH / DIAL RENDERERS
+    // =========================================================================
+
+    private fun drawCadenceDial(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        size: Float,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        val cx = left + size * 0.5f
+        val cy = top + size * 0.5f
+        val outerR = size * 0.47f
+
+        if (cardOpacity > 0.01f) {
+            cardFillPaint.color = Color.argb((cardOpacity * 255).toInt(), 8, 12, 20)
+            canvas.drawCircle(cx, cy, outerR, cardFillPaint)
+            cardBorderPaint.color = Color.argb(85, 220, 235, 250)
+            cardBorderPaint.strokeWidth = 2.2f * u
+            canvas.drawCircle(cx, cy, outerR, cardBorderPaint)
+        } else if (highContrastActive) {
+            subtleFillPaint.color = Color.argb(120, 6, 10, 18)
+            canvas.drawCircle(cx, cy, outerR, subtleFillPaint)
+        }
+
+        val arcR = outerR - 12f * u
+        val startAngle = 145f
+        val totalSweep = 250f
+        rectF.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR)
+
+        val cadVal = if (isRunningMode) frame.runningCadenceSpm else frame.cadenceRpm
+        val maxCad = if (isRunningMode) 210f else 130f
+        val minCad = if (isRunningMode) 120f else 0f
+        val sweetMin = if (isRunningMode) 170f else 85f
+        val sweetMax = if (isRunningMode) 185f else 95f
+
+        // Background track + daylight casing
+        if (highContrastActive) {
+            arcCasingPaint.strokeWidth = 15f * u
+            canvas.drawArc(rectF, startAngle, totalSweep, false, arcCasingPaint)
+        }
+        arcTrackPaint.color = Color.argb(95, 255, 255, 255)
+        arcTrackPaint.strokeWidth = 9.5f * u
+        canvas.drawArc(rectF, startAngle, totalSweep, false, arcTrackPaint)
+
+        // Highlight Sweet-Spot Cadence Band (85-95 RPM / 170-185 SPM) on arc
+        val swStartFrac = ((sweetMin - minCad) / (maxCad - minCad)).coerceIn(0f, 1f)
+        val swEndFrac = ((sweetMax - minCad) / (maxCad - minCad)).coerceIn(0f, 1f)
+        arcActivePaint.color = Color.argb(140, 50, 215, 75)
+        arcActivePaint.strokeWidth = 11f * u
+        canvas.drawArc(
+            rectF,
+            startAngle + totalSweep * swStartFrac,
+            totalSweep * (swEndFrac - swStartFrac),
+            false,
+            arcActivePaint
+        )
+
+        // Active Cadence Sweep
+        val frac = if (cadVal != null) {
+            ((cadVal - minCad) / (maxCad - minCad)).coerceIn(0f, 1f)
+        } else 0f
+        val inSweetSpot = cadVal != null && cadVal.toFloat() in sweetMin..sweetMax
+        val activeCol = when {
+            cadVal == null -> Color.argb(140, 200, 210, 225)
+            inSweetSpot -> Color.parseColor("#32D74B")
+            cadVal > sweetMax -> Color.parseColor("#FF9F0A")
+            else -> Color.parseColor("#00E5FF")
+        }
+
+        if (frac > 0.01f) {
+            arcActivePaint.color = activeCol
+            arcActivePaint.strokeWidth = 9.5f * u
+            canvas.drawArc(rectF, startAngle, totalSweep * frac, false, arcActivePaint)
+
+            val tipRad = Math.toRadians((startAngle + totalSweep * frac).toDouble())
+            val tx = cx + (arcR * cos(tipRad)).toFloat()
+            val ty = cy + (arcR * sin(tipRad)).toFloat()
+            accentFillPaint.color = Color.argb(115, Color.red(activeCol), Color.green(activeCol), Color.blue(activeCol))
+            canvas.drawCircle(tx, ty, 11f * u, accentFillPaint)
+            accentFillPaint.color = Color.WHITE
+            canvas.drawCircle(tx, ty, 5f * u, accentFillPaint)
+        }
+
+        // Top micro label
+        labelPaint.textAlign = Paint.Align.CENTER
+        labelPaint.textSize = size * 0.072f
+        labelPaint.color = Color.argb(215, 220, 232, 248)
+        drawCrispText(canvas, "CADENCE", cx, cy - size * 0.16f, labelPaint)
+
+        // Center Cadence Numeral
+        setDropShadow(bigNumPaint, u)
+        bigNumPaint.textAlign = Paint.Align.CENTER
+        bigNumPaint.color = Color.WHITE
+        bigNumPaint.textSize = size * 0.28f
+        drawCrispText(canvas, cadVal?.toString() ?: "--", cx, cy + size * 0.09f, bigNumPaint)
+        clearDropShadow(bigNumPaint)
+
+        // Unit & Avg Cadence
+        val unitTxt = if (isRunningMode) "SPM" else "RPM"
+        labelPaint.textAlign = Paint.Align.CENTER
+        labelPaint.textSize = size * 0.082f
+        labelPaint.color = activeCol
+        drawCrispText(canvas, unitTxt, cx, cy + size * 0.22f, labelPaint)
+
+        val avgCad = frame.avgCadenceRpm?.let { raw ->
+            if (isRunningMode && raw in 55..118) raw * 2 else raw
+        }
+        if (avgCad != null) {
+            labelPaint.textSize = size * 0.068f
+            labelPaint.color = Color.argb(190, 210, 222, 238)
+            drawCrispText(canvas, "AVG $avgCad", cx, cy + size * 0.34f, labelPaint)
+        }
+    }
+
+    private fun drawPowerCurveGraph(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        }
+
+        val padX = 14f * u
+        val padTop = 24f * u
+        val padBottom = 8f * u
+        val gLeft = left + padX
+        val gTop = top + padTop
+        val gW = (width - padX * 2f).coerceAtLeast(20f)
+        val gH = (height - padTop - padBottom).coerceAtLeast(14f)
+        val gBottom = gTop + gH
+
+        val ftp = config.ftpWatts.coerceIn(100, 500)
+        val curW = frame.powerWatts
+        val curZone = curW?.let { powerZoneIndex(it, ftp) } ?: 1
+        val headerCol = if (curW != null) powerZoneColor(curZone) else Color.parseColor("#FFD60A")
+
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = 13.5f * u
+        labelPaint.color = headerCol
+        drawCrispText(canvas, "POWER CURVE (Z1–Z6)", gLeft, top + 17f * u, labelPaint)
+
+        val profile = track.powerProfile
+        val rawProfile = track.powerRawProfile
+        if (profile.size < 2) {
+            labelPaint.textAlign = Paint.Align.CENTER
+            labelPaint.textSize = 14f * u
+            labelPaint.color = Color.argb(150, 200, 212, 228)
+            drawCrispText(canvas, "Tidak ada data Power Meter di file ini", left + width * 0.5f, gTop + gH * 0.6f, labelPaint)
+            return
+        }
+
+        val rightTxt = buildString {
+            append(curW?.let { "${it}W (Z$curZone)" } ?: "--W")
+            frame.avgPowerWatts?.let { append("  •  AVG ${it}W") }
+        }
+        valuePaint.textAlign = Paint.Align.RIGHT
+        valuePaint.textSize = 15f * u
+        valuePaint.color = Color.WHITE
+        drawCrispText(canvas, rightTxt, left + width - padX, top + 17f * u, valuePaint)
+
+        // Color-graded Power Zone vertical slices (ala Zwift / Tour de France)
+        val prog = frame.progress.coerceIn(0f, 1f)
+        val count = profile.size
+        for (i in 0 until count - 1) {
+            val f0 = i.toFloat() / (count - 1)
+            val f1 = (i + 1).toFloat() / (count - 1)
+            val x0 = gLeft + f0 * gW
+            val x1 = gLeft + f1 * gW + 0.6f
+            val y0 = gBottom - profile[i] * gH
+            val y1 = gBottom - profile[i + 1] * gH
+
+            val wVal = if (i < rawProfile.size) rawProfile[i].roundToInt() else 0
+            val col = powerZoneColor(powerZoneIndex(wVal, ftp))
+            val isPast = f0 <= prog
+            val alpha = if (isPast) 195 else 68
+
+            pathB.reset()
+            pathB.moveTo(x0, gBottom)
+            pathB.lineTo(x0, y0)
+            pathB.lineTo(x1, y1)
+            pathB.lineTo(x1, gBottom)
+            pathB.close()
+
+            subtleFillPaint.color = Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawPath(pathB, subtleFillPaint)
+        }
+
+        // Crisp top power ridge line
+        pathA.reset()
+        for (i in profile.indices) {
+            val px = gLeft + (i.toFloat() / (count - 1)) * gW
+            val py = gBottom - profile[i] * gH
+            if (i == 0) pathA.moveTo(px, py) else pathA.lineTo(px, py)
+        }
+        strokePaint.color = Color.argb(235, 255, 255, 255)
+        strokePaint.strokeWidth = 2.2f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Live Marker Cursor
+        val markerX = gLeft + prog * gW
+        val idxF = prog * (count - 1)
+        val idx0 = idxF.toInt().coerceIn(0, count - 1)
+        val idx1 = min(count - 1, idx0 + 1)
+        val normY = profile[idx0] + (profile[idx1] - profile[idx0]) * (idxF - idx0)
+        val markerY = gBottom - normY * gH
+
+        strokePaint.color = Color.argb(190, 255, 255, 255)
+        strokePaint.strokeWidth = 2f * u
+        canvas.drawLine(markerX, gTop, markerX, gBottom, strokePaint)
+        accentFillPaint.color = headerCol
+        canvas.drawCircle(markerX, markerY, 6.8f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(markerX, markerY, 3.2f * u, accentFillPaint)
+    }
+
+    private fun drawCadenceCurveGraph(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        }
+
+        val padX = 14f * u
+        val padTop = 24f * u
+        val padBottom = 8f * u
+        val gLeft = left + padX
+        val gTop = top + padTop
+        val gW = (width - padX * 2f).coerceAtLeast(20f)
+        val gH = (height - padTop - padBottom).coerceAtLeast(14f)
+        val gBottom = gTop + gH
+        val cadGreen = Color.parseColor("#32D74B")
+        val unitTxt = if (isRunningMode) "SPM" else "RPM"
+
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = 13.5f * u
+        labelPaint.color = cadGreen
+        drawCrispText(canvas, "CADENCE CURVE ($unitTxt)", gLeft, top + 17f * u, labelPaint)
+
+        val profile = track.cadenceProfile
+        if (profile.size < 2) {
+            labelPaint.textAlign = Paint.Align.CENTER
+            labelPaint.textSize = 14f * u
+            labelPaint.color = Color.argb(150, 200, 212, 228)
+            drawCrispText(canvas, "Tidak ada data Cadence di file ini", left + width * 0.5f, gTop + gH * 0.6f, labelPaint)
+            return
+        }
+
+        val curCad = if (isRunningMode) frame.runningCadenceSpm else frame.cadenceRpm
+        val avgCad = frame.avgCadenceRpm?.let { raw ->
+            if (isRunningMode && raw in 55..118) raw * 2 else raw
+        }
+        val rightTxt = buildString {
+            append(curCad?.let { "$it $unitTxt" } ?: "-- $unitTxt")
+            avgCad?.let { append("  •  AVG $it") }
+        }
+        valuePaint.textAlign = Paint.Align.RIGHT
+        valuePaint.textSize = 15f * u
+        valuePaint.color = Color.WHITE
+        drawCrispText(canvas, rightTxt, left + width - padX, top + 17f * u, valuePaint)
+
+        // Draw horizontal Sweet-Spot Ideal Zone Band (85-95 RPM cycling / 170-185 SPM running)
+        val ceilingRaw = track.maxCadenceRpm.coerceAtLeast(110).toFloat()
+        val rawSweetLow = if (isRunningMode && track.maxCadenceRpm < 130) 85f else if (isRunningMode) 170f else 85f
+        val rawSweetHigh = if (isRunningMode && track.maxCadenceRpm < 130) 92.5f else if (isRunningMode) 185f else 95f
+        val bandTopY = gBottom - (rawSweetHigh / ceilingRaw).coerceIn(0f, 1f) * gH
+        val bandBotY = gBottom - (rawSweetLow / ceilingRaw).coerceIn(0f, 1f) * gH
+        if (bandBotY > bandTopY + 2f) {
+            subtleFillPaint.color = Color.argb(40, 50, 215, 75)
+            canvas.drawRect(gLeft, bandTopY, gLeft + gW, bandBotY, subtleFillPaint)
+            strokePaint.color = Color.argb(85, 50, 215, 75)
+            strokePaint.strokeWidth = 1.2f * u
+            canvas.drawLine(gLeft, bandTopY, gLeft + gW, bandTopY, strokePaint)
+            canvas.drawLine(gLeft, bandBotY, gLeft + gW, bandBotY, strokePaint)
+        }
+
+        // Build Cadence Curve + Area Fill
+        pathA.reset()
+        pathB.reset()
+        for (i in profile.indices) {
+            val frac = i.toFloat() / (profile.size - 1)
+            val px = gLeft + frac * gW
+            val py = gBottom - profile[i] * gH
+            if (i == 0) {
+                pathA.moveTo(px, py)
+                pathB.moveTo(px, gBottom)
+                pathB.lineTo(px, py)
+            } else {
+                pathA.lineTo(px, py)
+                pathB.lineTo(px, py)
+            }
+        }
+        pathB.lineTo(gLeft + gW, gBottom)
+        pathB.close()
+
+        subtleFillPaint.shader = LinearGradient(
+            0f, gTop, 0f, gBottom,
+            Color.argb(115, 50, 215, 75),
+            Color.argb(12, 50, 215, 75),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(pathB, subtleFillPaint)
+        subtleFillPaint.shader = null
+
+        strokePaint.color = cadGreen
+        strokePaint.strokeWidth = 2.6f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Live Marker Cursor
+        val prog = frame.progress.coerceIn(0f, 1f)
+        val mx = gLeft + prog * gW
+        val idxF = prog * (profile.size - 1)
+        val idx0 = idxF.toInt().coerceIn(0, profile.lastIndex)
+        val idx1 = min(profile.lastIndex, idx0 + 1)
+        val normY = profile[idx0] + (profile[idx1] - profile[idx0]) * (idxF - idx0)
+        val my = gBottom - normY * gH
+
+        strokePaint.color = Color.argb(150, 50, 215, 75)
+        strokePaint.strokeWidth = 2f * u
+        canvas.drawLine(mx, gTop, mx, gBottom, strokePaint)
+        accentFillPaint.color = cadGreen
+        canvas.drawCircle(mx, my, 6.5f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(mx, my, 3.2f * u, accentFillPaint)
+    }
+
+    private fun drawSpeedCurveCard(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        }
+        val pad = 12f * u
+        drawDjiSpeedGraph(
+            canvas,
+            left + pad,
+            top + 8f * u,
+            (width - pad * 2f).coerceAtLeast(20f),
+            (height - 14f * u).coerceAtLeast(16f),
+            track,
+            frame,
+            config,
+            u
+        )
+    }
+
+    private fun powerZoneIndex(watts: Int, ftp: Int): Int {
+        val pct = watts.toFloat() / ftp.coerceAtLeast(100)
+        return when {
+            pct < 0.55f -> 1
+            pct < 0.75f -> 2
+            pct < 0.90f -> 3
+            pct < 1.05f -> 4
+            pct < 1.20f -> 5
+            else -> 6
+        }
+    }
+
+    private fun powerZoneColor(zone: Int): Int = when (zone) {
+        1 -> Color.parseColor("#8E8E93") // Z1 Recovery Gray
+        2 -> Color.parseColor("#0A84FF") // Z2 Endurance Blue
+        3 -> Color.parseColor("#30D158") // Z3 Tempo Green
+        4 -> Color.parseColor("#FFD60A") // Z4 Threshold Yellow
+        5 -> Color.parseColor("#FF9F0A") // Z5 VO2Max Orange
+        else -> Color.parseColor("#FF453A") // Z6 Anaerobic Red
+    }
+
+    private fun powerZoneName(zone: Int): String = when (zone) {
+        1 -> "Z1 RECOVERY"
+        2 -> "Z2 ENDURANCE"
+        3 -> "Z3 TEMPO"
+        4 -> "Z4 THRESHOLD"
+        5 -> "Z5 VO2MAX"
+        else -> "Z6 ANAEROBIC"
     }
 
     private fun climbProColor(gradePct: Float): Int = when {

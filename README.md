@@ -40,24 +40,25 @@ Unduh versi terbaru langsung dari halaman **[GitHub Releases](https://github.com
 
 ---
 
-## 13 Pilihan Gaya Overlay (Terpisah: HUD Sepeda & HUD Lari)
+## 14 Pilihan Gaya Overlay (Terpisah: HUD Sepeda & HUD Lari)
 
-### HUD Sepeda (9 Gaya — Cycling & Action Cam)
-1. **Insta360 Dual-Arc `( )`** — Busur lengkung kiri `(` untuk Heart Rate (warna zona Z1–Z5) & busur lengkung kanan `)` untuk Kecepatan, tengah tetap lega & transparan ala kokpit POV Insta360.
-2. **Insta360 Sport** — Speedometer arc melingkar dengan titik glow + kartu kaca transparan, grafik elevasi, & sensor lengkap.
-3. **Garmin VIRB Classic** — Dial speedometer analog bulat dengan angka & jarum panjang, pita kompas horizontal bergerak di atas, & bar zona Heart Rate (Z1–Z5).
-4. **Garmin Edge / ClimbPro** — Grid kotak data cyclocomp dengan strip kategori + grafik tanjakan **ClimbPro** berwarna otomatis sesuai kemiringan %.
-5. **DJI Mimo Action** — Kapsul tipis modern + grafik kecepatan live (*Speed Curve*).
-6. **GoPro Quik** — Radial tick dial gauge + tipografi telemetri tegas tanpa kotak berat.
-7. **Strava Pro** — Bar statistik atletis dengan aksen khas Strava Orange & grafik elevasi.
-8. **Reels / TikTok 9:16** — Tata letak *safe-zone* khusus video vertikal.
-9. **Minimal Cinema** — Tipografi bersih transparan tanpa kotak berat.
+### HUD Sepeda (10 Gaya — Cycling & Action Cam)
+1. **Pro Peloton / Power Meter** — Grafik kurva **Power Zone (Z1–Z6)** berwarna otomatis sesuai FTP + **Gauge & Kurva Cadence (RPM)** dengan zona ideal (*sweet-spot* 85–95 RPM) ala *Tour de France / Zwift*.
+2. **Insta360 Dual-Arc `( )`** — Busur lengkung kiri `(` untuk Heart Rate (warna zona Z1–Z5) & busur lengkung kanan `)` untuk Kecepatan, tengah tetap lega & transparan ala kokpit POV Insta360.
+3. **Insta360 Sport** — Speedometer arc melingkar dengan titik glow + kartu kaca transparan, grafik elevasi, & sensor lengkap.
+4. **Garmin VIRB Classic** — Dial speedometer analog bulat dengan angka & jarum panjang, pita kompas horizontal bergerak di atas, & bar zona Heart Rate (Z1–Z5).
+5. **Garmin Edge / ClimbPro** — Grid kotak data cyclocomp dengan strip kategori + grafik tanjakan **ClimbPro** berwarna otomatis sesuai kemiringan %.
+6. **DJI Mimo Action** — Kapsul tipis modern + grafik kecepatan live (*Speed Curve*).
+7. **GoPro Quik** — Radial tick dial gauge + tipografi telemetri tegas tanpa kotak berat.
+8. **Strava Pro** — Bar statistik atletis dengan aksen khas Strava Orange & grafik elevasi.
+9. **Reels / TikTok 9:16** — Tata letak *safe-zone* khusus video vertikal.
+10. **Minimal Cinema** — Tipografi bersih transparan tanpa kotak berat.
 
 ### HUD Lari / Running (4 Gaya — Road Run, Marathon & Trail)
-10. **Garmin Forerunner / COROS** — Ring jam tangan lari dengan busur **HR Zone Z1–Z5**, angka **Pace (`/km`)** besar di tengah, **Avg Pace**, **SPM** (*Steps Per Minute*), & **KM**.
-11. **NRC / Strava Aesthetic Run** — Tipografi editorial tebal transparan ala Reels/TikTok lari pagi tanpa kotak berat + garis rute GPS polos.
-12. **Marathon Broadcast Ticker** — Bar siaran maraton + **grafik batang KM Split** otomatis, Live Pace, Elapsed Time, & badge HR Zone.
-13. **Trail Run / Ultra Pro** — Pace + Grade %, Elevation Gain, grafik tanjakan **ClimbPro** berwarna, & minimap rute gunung.
+11. **Garmin Forerunner / COROS** — Ring jam tangan lari dengan busur **HR Zone Z1–Z5**, angka **Pace (`/km`)** besar di tengah, **Avg Pace**, **SPM** (*Steps Per Minute*), & **KM**.
+12. **NRC / Strava Aesthetic Run** — Tipografi editorial tebal transparan ala Reels/TikTok lari pagi tanpa kotak berat + garis rute GPS polos.
+13. **Marathon Broadcast Ticker** — Bar siaran maraton + **grafik batang KM Split** otomatis, Live Pace, Elapsed Time, & badge HR Zone.
+14. **Trail Run / Ultra Pro** — Pace + Grade %, Elevation Gain, grafik tanjakan **ClimbPro** berwarna, & minimap rute gunung.
 
 ---
 

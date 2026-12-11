@@ -13,6 +13,11 @@ enum class HudPreset(
     val category: SportCategory
 ) {
     // --- CYCLING / ACTION-CAM PRESETS ---
+    PRO_PELOTON_POWER(
+        "Pro Peloton / Power Meter",
+        "Grafik kurva Power Zone (Z1–Z6) + gauge & kurva Cadence RPM ala Tour de France / Zwift",
+        SportCategory.CYCLING
+    ),
     INSTA360_DUAL_ARC(
         "Insta360 Dual-Arc ( )",
         "Busur kiri ( HR & busur kanan ) Speed ala kokpit Insta360",
@@ -118,6 +123,14 @@ enum class AppMode(val title: String) {
     STANDALONE_OVERLAY("Overlay Polos")
 }
 
+enum class GraphMetricMode(val label: String) {
+    AUTO("Otomatis"),
+    ELEVATION("Elevasi"),
+    POWER("Power (W)"),
+    CADENCE("Cadence"),
+    SPEED("Speed")
+}
+
 data class HudConfig(
     val preset: HudPreset = HudPreset.INSTA360_SPORT,
     val unit: SpeedUnit = SpeedUnit.METRIC_KMH,
@@ -133,5 +146,7 @@ data class HudConfig(
     val maxGaugeSpeedKmh: Float = 60f,
     val highContrastDaylight: Boolean = true,
     val daylightScrim: Boolean = true,
-    val showMiniMapCard: Boolean = false
+    val showMiniMapCard: Boolean = false,
+    val graphMetricMode: GraphMetricMode = GraphMetricMode.AUTO,
+    val ftpWatts: Int = 250
 )

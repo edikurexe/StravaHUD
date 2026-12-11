@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.sp
 import com.stravahud.app.hud.AccentPalette
 import com.stravahud.app.hud.AppMode
 import com.stravahud.app.hud.ExportResolution
+import com.stravahud.app.hud.GraphMetricMode
 import com.stravahud.app.hud.HudPreset
 import com.stravahud.app.hud.OverlayBackgroundMode
 import com.stravahud.app.hud.SpeedUnit
@@ -242,8 +243,26 @@ fun MediaSyncTab(
                     playheadSec = state.currentTelemetryTimeSec,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(64.dp)
+                        .height(72.dp)
                 )
+
+                Spacer(Modifier.height(6.dp))
+
+                // Compact Curve Legend (Speed / Power / Cadence / Elevation)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    SparklineLegendDot(color = InstaCyan, label = if (state.isRunningMode) "Pace/Spd" else "Speed")
+                    if (state.track.hasPower) {
+                        SparklineLegendDot(color = Color(0xFFFFD60A), label = "Power (W)")
+                    }
+                    if (state.track.hasCadence) {
+                        SparklineLegendDot(color = Color(0xFF32D74B), label = if (state.isRunningMode) "SPM" else "Cadence")
+                    }
+                    SparklineLegendDot(color = Color.White.copy(alpha = 0.45f), label = "Elev")
+                }
 
                 Spacer(Modifier.height(10.dp))
 
@@ -523,7 +542,7 @@ private fun TrackTimelineSparkline(
                 drawPath(p, color = Color.White.copy(alpha = 0.12f))
             }
 
-            // Speed curve line
+            // Speed curve line (cyan)
             val spd = track.speedProfile
             if (spd.size >= 2) {
                 val p = Path()
@@ -532,7 +551,31 @@ private fun TrackTimelineSparkline(
                     val py = h - spd[i] * (h * 0.85f) - 2f
                     if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
                 }
-                drawPath(p, color = InstaCyan.copy(alpha = 0.75f), style = Stroke(width = 2.2f))
+                drawPath(p, color = InstaCyan.copy(alpha = 0.78f), style = Stroke(width = 2.0f))
+            }
+
+            // Power Meter curve line (amber/gold)
+            val pwr = track.powerProfile
+            if (pwr.size >= 2) {
+                val p = Path()
+                for (i in pwr.indices) {
+                    val px = (i.toFloat() / (pwr.size - 1)) * w
+                    val py = h - pwr[i] * (h * 0.85f) - 2f
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                drawPath(p, color = Color(0xFFFFD60A).copy(alpha = 0.82f), style = Stroke(width = 2.0f))
+            }
+
+            // Cadence curve line (emerald green)
+            val cad = track.cadenceProfile
+            if (cad.size >= 2) {
+                val p = Path()
+                for (i in cad.indices) {
+                    val px = (i.toFloat() / (cad.size - 1)) * w
+                    val py = h - cad[i] * (h * 0.80f) - 2f
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                drawPath(p, color = Color(0xFF32D74B).copy(alpha = 0.72f), style = Stroke(width = 1.8f))
             }
 
             // Colored Peak Highlight Pins
@@ -547,6 +590,22 @@ private fun TrackTimelineSparkline(
             val phX = ((playheadSec / dur).toFloat().coerceIn(0f, 1f)) * w
             drawLine(Color.White, Offset(phX, 0f), Offset(phX, h), strokeWidth = 2.5f)
         }
+    }
+}
+
+@Composable
+private fun SparklineLegendDot(color: Color, label: String) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(color)
+        )
+        Text(label, color = TextSecondary, fontSize = 10.sp)
     }
 }
 
@@ -884,6 +943,7 @@ fun StylePresetTab(
 // =============================================================================
 // TAB 3: WIDGET TOGGLES & TUNING SLIDERS
 // =============================================================================
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun WidgetsTuningTab(
     state: StudioUiState,
@@ -913,10 +973,32 @@ fun WidgetsTuningTab(
                 }
             }
             WidgetSwitchRow(
-                if (state.isRunningMode) "Grafik Elevasi / KM Split Chart" else "Grafik Elevasi / Speed Curve",
+                if (state.isRunningMode) "Grafik Elevasi / KM Split / Power" else "Grafik Elevasi / Power / Cadence",
                 cfg.showElevationGraph
             ) {
                 vm.updateHudConfig { c -> c.copy(showElevationGraph = it) }
+            }
+            if (cfg.showElevationGraph) {
+                Spacer(Modifier.height(4.dp))
+                Text("Pilih Jenis Grafik yang Ditampilkan:", color = TextSecondary, fontSize = 11.sp)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    GraphMetricMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = cfg.graphMetricMode == mode,
+                            onClick = { vm.updateHudConfig { c -> c.copy(graphMetricMode = mode) } },
+                            label = { Text(mode.label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StravaOrange,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
             }
             WidgetSwitchRow(
                 if (state.isRunningMode) "Sensor Biometrik (HR Zone / SPM / Power)" else "Sensor Biometrik (HR / Power / Cadence)",
@@ -965,6 +1047,13 @@ fun WidgetsTuningTab(
                     onValueChange = { vm.updateHudConfig { c -> c.copy(maxGaugeSpeedKmh = it) } }
                 )
             }
+            SliderControlRow(
+                label = "FTP Power Meter (Zona Z1–Z6)",
+                valueLabel = "${cfg.ftpWatts} W",
+                value = cfg.ftpWatts.toFloat(),
+                range = 120f..450f,
+                onValueChange = { vm.updateHudConfig { c -> c.copy(ftpWatts = (it / 5f).roundToInt() * 5) } }
+            )
         }
     }
 }

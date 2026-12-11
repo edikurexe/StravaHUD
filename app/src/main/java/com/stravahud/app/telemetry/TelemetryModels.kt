@@ -29,6 +29,9 @@ data class TelemetryPoint(
     val heartRateBpm: Int?,
     val cadenceRpm: Int?,
     val powerWatts: Int?,
+    val avgPowerWatts: Int? = null,
+    val maxPowerWatts: Int? = null,
+    val avgCadenceRpm: Int? = null,
     val headingDeg: Double,
     val temperatureC: Double?
 )
@@ -51,6 +54,9 @@ data class TelemetryFrame(
     val heartRateBpm: Int?,
     val cadenceRpm: Int?,
     val powerWatts: Int?,
+    val avgPowerWatts: Int? = null,
+    val maxPowerWatts: Int? = null,
+    val avgCadenceRpm: Int? = null,
     val headingDeg: Double,
     val temperatureC: Double?
 ) {
@@ -134,6 +140,10 @@ data class TelemetryTrack(
     val minElevationM: Double,
     val maxElevationM: Double,
     val totalElevationGainM: Double,
+    val maxPowerWatts: Int = 0,
+    val avgPowerWatts: Int = 0,
+    val maxCadenceRpm: Int = 0,
+    val avgCadenceRpm: Int = 0,
     val hasGps: Boolean,
     val hasHeartRate: Boolean,
     val hasCadence: Boolean,
@@ -145,6 +155,10 @@ data class TelemetryTrack(
     val elevationProfile: FloatArray,
     val gradeProfile: FloatArray = FloatArray(0),
     val speedProfile: FloatArray = FloatArray(0),
+    val powerProfile: FloatArray = FloatArray(0),
+    val powerRawProfile: FloatArray = FloatArray(0),
+    val cadenceProfile: FloatArray = FloatArray(0),
+    val cadenceRawProfile: FloatArray = FloatArray(0),
     val highlights: List<TrackHighlight> = emptyList(),
     val kmSplits: List<KmSplit> = emptyList()
 ) {
@@ -223,6 +237,9 @@ data class TelemetryTrack(
             heartRateBpm = lerpNullableInt(p0.heartRateBpm, p1.heartRateBpm, f),
             cadenceRpm = lerpNullableInt(p0.cadenceRpm, p1.cadenceRpm, f),
             powerWatts = lerpNullableInt(p0.powerWatts, p1.powerWatts, f),
+            avgPowerWatts = if (hasPower && avgPowerWatts > 0) avgPowerWatts else null,
+            maxPowerWatts = if (hasPower && maxPowerWatts > 0) maxPowerWatts else null,
+            avgCadenceRpm = if (hasCadence && avgCadenceRpm > 0) avgCadenceRpm else null,
             headingDeg = lerpAngleDeg(p0.headingDeg, p1.headingDeg, f),
             temperatureC = lerpNullableDouble(p0.temperatureC, p1.temperatureC, f)
         )
@@ -249,6 +266,9 @@ data class TelemetryTrack(
             heartRateBpm = p.heartRateBpm,
             cadenceRpm = p.cadenceRpm,
             powerWatts = p.powerWatts,
+            avgPowerWatts = if (hasPower && avgPowerWatts > 0) avgPowerWatts else null,
+            maxPowerWatts = if (hasPower && maxPowerWatts > 0) maxPowerWatts else null,
+            avgCadenceRpm = if (hasCadence && avgCadenceRpm > 0) avgCadenceRpm else null,
             headingDeg = p.headingDeg,
             temperatureC = p.temperatureC
         )

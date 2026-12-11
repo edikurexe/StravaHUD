@@ -79,8 +79,8 @@ object GpxParser {
                             "ele" -> curEle = value.toDoubleOrNull()
                             "time" -> curTimeMs = parseIsoTime(value)
                             "hr", "heartrate" -> curHr = value.toDoubleOrNull()?.toInt()
-                            "cad", "cadence" -> curCad = value.toDoubleOrNull()?.toInt()
-                            "power", "watts", "powerinwatts" -> curPower = value.toDoubleOrNull()?.toInt()
+                            "cad", "cadence", "runcadence" -> curCad = value.toDoubleOrNull()?.toInt()
+                            "power", "watts", "powerinwatts", "pwr" -> curPower = value.toDoubleOrNull()?.toInt()
                             "speed" -> curSpeed = value.toDoubleOrNull()
                             "atemp", "temp" -> curTemp = value.toDoubleOrNull()
                             "trkpt", "rtept" -> {
