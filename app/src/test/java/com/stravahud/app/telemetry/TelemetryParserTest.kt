@@ -15,6 +15,9 @@ class TelemetryParserTest {
         assertTrue(track.hasHeartRate)
         assertTrue(track.hasPower)
         assertTrue(track.hasCadence)
+        assertEquals(160, track.elevationProfile.size)
+        assertEquals(160, track.gradeProfile.size)
+        assertEquals(160, track.speedProfile.size)
 
         val mid = track.sampleAt(90.5)
         assertEquals(90.5, mid.timeSec, 1e-4)

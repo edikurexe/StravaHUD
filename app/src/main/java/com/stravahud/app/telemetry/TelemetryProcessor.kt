@@ -214,6 +214,8 @@ object TelemetryProcessor {
         val projection = computeMapProjection(lats, lons)
         val mapPoints = downsampleMapPoints(lats, lons, projection, maxCount = 320)
         val elevProfile = buildElevationProfile(points, minEle, maxEle, sampleCount = 160)
+        val gradeProfile = buildGradeProfile(points, sampleCount = 160)
+        val speedProfile = buildSpeedProfile(points, maxSpeed, sampleCount = 160)
 
         return TelemetryTrack(
             name = name,
@@ -233,7 +235,9 @@ object TelemetryProcessor {
             startEpochMs = startEpochMs,
             mapProjection = projection,
             mapPoints = mapPoints,
-            elevationProfile = elevProfile
+            elevationProfile = elevProfile,
+            gradeProfile = gradeProfile,
+            speedProfile = speedProfile
         )
     }
 
@@ -308,6 +312,42 @@ object TelemetryProcessor {
             }
             val ele = points[cursor].elevationM
             arr[i] = ((ele - minEle) / span).toFloat().coerceIn(0f, 1f)
+        }
+        return arr
+    }
+
+    private fun buildGradeProfile(
+        points: List<TelemetryPoint>,
+        sampleCount: Int
+    ): FloatArray {
+        val arr = FloatArray(sampleCount)
+        val maxTime = points.last().timeSec.coerceAtLeast(1.0)
+        var cursor = 0
+        for (i in 0 until sampleCount) {
+            val t = (i.toDouble() / (sampleCount - 1)) * maxTime
+            while (cursor < points.lastIndex - 1 && points[cursor + 1].timeSec < t) {
+                cursor++
+            }
+            arr[i] = points[cursor].gradePercent.toFloat()
+        }
+        return arr
+    }
+
+    private fun buildSpeedProfile(
+        points: List<TelemetryPoint>,
+        maxSpeedMps: Double,
+        sampleCount: Int
+    ): FloatArray {
+        val arr = FloatArray(sampleCount)
+        val ceiling = maxSpeedMps.coerceAtLeast(5.0)
+        val maxTime = points.last().timeSec.coerceAtLeast(1.0)
+        var cursor = 0
+        for (i in 0 until sampleCount) {
+            val t = (i.toDouble() / (sampleCount - 1)) * maxTime
+            while (cursor < points.lastIndex - 1 && points[cursor + 1].timeSec < t) {
+                cursor++
+            }
+            arr[i] = (points[cursor].speedMps / ceiling).toFloat().coerceIn(0f, 1f)
         }
         return arr
     }

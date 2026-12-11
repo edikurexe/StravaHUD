@@ -84,6 +84,9 @@ class HudRenderer {
 
         when (config.preset) {
             HudPreset.INSTA360_SPORT -> drawInsta360Sport(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.GARMIN_VIRB -> drawGarminVirb(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.GARMIN_EDGE_CLIMBPRO -> drawGarminEdgeClimbPro(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.DJI_MIMO -> drawDjiMimo(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.GOPRO_TELEMETRY -> drawGoProTelemetry(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.STRAVA_PRO -> drawStravaPro(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.REELS_VERTICAL -> drawReelsVertical(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
@@ -972,6 +975,816 @@ class HudRenderer {
 
     private fun clearDropShadow(paint: Paint) {
         paint.clearShadowLayer()
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 6: GARMIN VIRB CLASSIC (Analog Numbered Dial + Top Compass Tape + HR Zones)
+    // -------------------------------------------------------------------------
+    private fun drawGarminVirb(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 38f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+
+        // Top-Center: Classic Garmin VIRB Scrolling Horizontal Compass Tape
+        if (config.showCompassClock) {
+            val tapeW = (if (isPortrait) w * 0.56f else 430f * u).coerceAtMost(w - margin * 2f)
+            val tapeH = 66f * u
+            val tapeLeft = (w - tapeW) * 0.5f
+            drawGarminCompassTape(canvas, tapeLeft, margin * 0.85f, tapeW, tapeH, frame, config, cardOpacity, u)
+        }
+
+        // Top-Right: Garmin VIRB Route Map
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 175f else 210f) * u
+            val mapTop = if (isPortrait && config.showCompassClock) margin + 80f * u else margin
+            drawMiniMapCard(canvas, w - margin - mapSize, mapTop, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
+        }
+
+        // Bottom-Left: Classic Full-Circle Garmin VIRB Analog Dial with Numbers & Long Needle
+        val dialSize = (if (isPortrait) 265f else 310f) * u
+        if (config.showSpeedometer) {
+            drawGarminVirbAnalogDial(canvas, margin, bottomY - dialSize, dialSize, frame, config, cardOpacity, u)
+        }
+
+        // Bottom-Right Stack: Telemetry Stats + 5-Zone HR Bar + Elevation Profile
+        val rightLeft = if (config.showSpeedometer) margin + dialSize + 20f * u else margin
+        val rightEdge = w - margin
+        val rightW = (rightEdge - rightLeft).coerceAtLeast(210f * u)
+        var cursorBottom = bottomY
+
+        // Trip Stats Box (Distance, Elevation, Grade, Time)
+        if (config.showTripStats) {
+            val statsH = (if (isPortrait) 110f else 104f) * u
+            val top = cursorBottom - statsH
+            drawGlassCard(canvas, rightLeft, top, rightEdge, cursorBottom, 16f * u, cardOpacity, u)
+
+            val pad = 16f * u
+            val innerW = (rightW - pad * 2f).coerceAtLeast(100f * u)
+            if (isPortrait) {
+                val colW = innerW / 2f
+                drawStatCell(canvas, rightLeft + pad, top + 24f * u, "DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 14f * u, 25f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 24f * u, "GRADE", formatGrade(frame.gradePercent), 14f * u, 25f * u, gradeColor(frame.gradePercent), u)
+                drawStatCell(canvas, rightLeft + pad, top + 72f * u, "ELEV", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 14f * u, 24f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 72f * u, "TIME", formatElapsed(frame.timeSec), 14f * u, 24f * u, Color.WHITE, u)
+            } else {
+                val colW = innerW / 4f
+                drawStatCell(canvas, rightLeft + pad, top + 30f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 15f * u, 30f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 30f * u, "ELEVATION", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 15f * u, 30f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW * 2f, top + 30f * u, "GRADE", formatGrade(frame.gradePercent), 15f * u, 30f * u, gradeColor(frame.gradePercent), u)
+                drawStatCell(canvas, rightLeft + pad + colW * 3f, top + 30f * u, "DURATION", formatElapsed(frame.timeSec), 15f * u, 30f * u, Color.WHITE, u)
+            }
+            cursorBottom = top - 12f * u
+        }
+
+        // Classic Garmin 5-Zone Heart Rate Bar + Power/Cadence
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            val bioH = 74f * u
+            val bioTop = cursorBottom - bioH
+            drawGarminHrZoneBar(canvas, rightLeft, bioTop, rightW, bioH, frame, cardOpacity, u)
+            cursorBottom = bioTop - 12f * u
+        }
+
+        // Elevation Profile Graph
+        if (config.showElevationGraph) {
+            val gH = (if (isPortrait) 76f else 84f) * u
+            drawElevationGraphCard(canvas, rightLeft, cursorBottom - gH, rightW, gH, track, frame, config, cardOpacity, u, showCard = true)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 7: GARMIN EDGE / CLIMBPRO (Cyclocomp Data Grid + Color-Graded ClimbPro)
+    // -------------------------------------------------------------------------
+    private fun drawGarminEdgeClimbPro(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 34f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+        val gap = 10f * u
+        val tileOpacity = if (cardOpacity <= 0.01f) 0f else (cardOpacity + 0.14f).coerceAtMost(0.92f)
+
+        // Top-Left: Compact Garmin Edge Status Pill (Time + Heading + GPS)
+        if (config.showCompassClock) {
+            val pillW = 245f * u
+            val pillH = 46f * u
+            drawGlassCard(canvas, margin, margin, margin + pillW, margin + pillH, 10f * u, tileOpacity, u)
+            accentFillPaint.color = Color.parseColor("#30D158")
+            canvas.drawCircle(margin + 20f * u, margin + pillH * 0.5f, 6f * u, accentFillPaint)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 20f * u
+            valuePaint.color = Color.WHITE
+            canvas.drawText("GPS  •  ${formatClock(frame.epochMs)}  •  ${cardinalFromDeg(frame.headingDeg)}", margin + 36f * u, margin + pillH * 0.68f, valuePaint)
+        }
+
+        // Top-Right: Garmin Edge Route Map
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 195f else 210f) * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, tileOpacity, u, showCard = true)
+        }
+
+        // Bottom: Garmin Edge Cyclocomp Data Tiles Grid
+        val fullW = w - margin * 2f
+        val tileH = (if (isPortrait) 96f else 108f) * u
+        var cursorBottom = bottomY
+
+        if (config.showSpeedometer || config.showTripStats || config.showBiometrics) {
+            val tiles = mutableListOf<QuadTile>()
+            if (config.showSpeedometer) {
+                tiles.add(
+                    QuadTile(
+                        label = "SPEED (${config.unit.shortSpeed})",
+                        value = formatPrimarySpeed(frame, config.unit),
+                        sub = "AVG ${formatAvgSpeed(frame, config.unit)}",
+                        barColor = Color.parseColor("#00E5FF"),
+                        valueColor = Color.WHITE
+                    )
+                )
+            }
+            if (config.showTripStats) {
+                tiles.add(
+                    QuadTile(
+                        label = "GRADE / ELEV",
+                        value = formatGrade(frame.gradePercent),
+                        sub = "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}",
+                        barColor = climbProColor(frame.gradePercent.toFloat()),
+                        valueColor = climbProColor(frame.gradePercent.toFloat())
+                    )
+                )
+            }
+            if (config.showBiometrics && frame.heartRateBpm != null) {
+                val zone = hrZoneIndex(frame.heartRateBpm)
+                tiles.add(
+                    QuadTile(
+                        label = "HEART RATE",
+                        value = "${frame.heartRateBpm}",
+                        sub = "BPM · Z$zone",
+                        barColor = Color.parseColor("#FF453A"),
+                        valueColor = Color.WHITE
+                    )
+                )
+            }
+            if (config.showBiometrics && (frame.powerWatts != null || frame.cadenceRpm != null)) {
+                val pVal = frame.powerWatts?.let { "${it}W" } ?: "${frame.cadenceRpm} RPM"
+                val pSub = if (frame.powerWatts != null && frame.cadenceRpm != null) "${frame.cadenceRpm} RPM" else "SENSOR"
+                tiles.add(
+                    QuadTile(
+                        label = if (frame.powerWatts != null) "POWER" else "CADENCE",
+                        value = pVal,
+                        sub = pSub,
+                        barColor = Color.parseColor("#FFD60A"),
+                        valueColor = Color.WHITE
+                    )
+                )
+            } else if (config.showTripStats) {
+                tiles.add(
+                    QuadTile(
+                        label = "DISTANCE",
+                        value = formatDistance(frame, config.unit),
+                        sub = "${config.unit.shortDist} · ${formatElapsed(frame.timeSec)}",
+                        barColor = config.accent.colorInt,
+                        valueColor = Color.WHITE
+                    )
+                )
+            }
+
+            if (tiles.isNotEmpty()) {
+                if (isPortrait && tiles.size > 2) {
+                    // 2x2 cyclocomp grid for crisp legibility on vertical video
+                    val row1 = tiles.take(2)
+                    val row2 = tiles.drop(2).take(2)
+                    val row2Top = cursorBottom - tileH
+                    drawEdgeTileRow(canvas, margin, row2Top, fullW, tileH, gap, row2, tileOpacity, u)
+                    val row1Top = row2Top - gap - tileH
+                    drawEdgeTileRow(canvas, margin, row1Top, fullW, tileH, gap, row1, tileOpacity, u)
+                    cursorBottom = row1Top - gap
+                } else {
+                    val top = cursorBottom - tileH
+                    drawEdgeTileRow(canvas, margin, top, fullW, tileH, gap, tiles.take(4), tileOpacity, u)
+                    cursorBottom = top - gap
+                }
+            }
+        }
+
+        // Signature Garmin ClimbPro Color-Graded Elevation Graph above the data grid!
+        if (config.showElevationGraph) {
+            val climbH = (if (isPortrait) 108f else 118f) * u
+            drawClimbProGraph(canvas, margin, cursorBottom - climbH, fullW, climbH, track, frame, config, tileOpacity, u)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 8: DJI MIMO ACTION (Ultra-Slim Frosted Capsule + Live Speed Curve)
+    // -------------------------------------------------------------------------
+    private fun drawDjiMimo(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 38f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+        val accent = config.accent.colorInt
+
+        // Top-Left: Subtle DJI Time & Compass Tag
+        if (config.showCompassClock) {
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 22f * u
+            valuePaint.color = Color.argb(230, 240, 246, 255)
+            canvas.drawText("${formatClock(frame.epochMs)}   |   ${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°", margin, margin + 24f * u, valuePaint)
+            clearDropShadow(valuePaint)
+        }
+
+        // Top-Right: Minimal DJI Vector GPS Map (subtle glow, no heavy box)
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 185f else 205f) * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, cardOpacity * 0.45f, u, showCard = false)
+        }
+
+        // Floating Biometrics Mini Pill above main capsule
+        val capsuleH = (if (isPortrait) 156f else 128f) * u
+        val capsuleTop = bottomY - capsuleH
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            val bioW = (if (isPortrait) w - margin * 2f else 390f * u)
+            val bioH = 44f * u
+            drawBiometricsRow(canvas, w - margin - bioW, capsuleTop - bioH - 10f * u, bioW, bioH, frame, cardOpacity * 0.85f, u, showCard = true)
+        }
+
+        // Main Ultra-Slim DJI Frosted Bottom Capsule
+        drawGlassCard(canvas, margin, capsuleTop, w - margin, bottomY, 28f * u, cardOpacity * 0.9f, u)
+
+        var x = margin + 26f * u
+        val innerRight = w - margin - 26f * u
+
+        // Left: Crisp Speed Readout + Vertical Neon Indicator Bar + Linear Speed Meter
+        if (config.showSpeedometer) {
+            val spdBlockW = (if (isPortrait) 195f else 225f) * u
+            accentFillPaint.color = accent
+            rectF.set(x, capsuleTop + 22f * u, x + 6f * u, bottomY - 22f * u)
+            canvas.drawRoundRect(rectF, 3f * u, 3f * u, accentFillPaint)
+
+            val tx = x + 18f * u
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = (if (isPortrait) 64f else 70f) * u
+            valuePaint.color = Color.WHITE
+            canvas.drawText(formatPrimarySpeed(frame, config.unit), tx, capsuleTop + (if (isPortrait) 76f else 78f) * u, valuePaint)
+
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 18f * u
+            labelPaint.color = accent
+            canvas.drawText(config.unit.shortSpeed, tx, capsuleTop + (if (isPortrait) 104f else 104f) * u, labelPaint)
+
+            // Thin linear speed meter bar
+            val barY = bottomY - 22f * u
+            val barW = spdBlockW - 26f * u
+            val spdFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
+            accentFillPaint.color = Color.argb(65, 255, 255, 255)
+            rectF.set(tx, barY, tx + barW, barY + 5f * u)
+            canvas.drawRoundRect(rectF, 3f * u, 3f * u, accentFillPaint)
+            accentFillPaint.color = accent
+            rectF.set(tx, barY, tx + barW * spdFrac, barY + 5f * u)
+            canvas.drawRoundRect(rectF, 3f * u, 3f * u, accentFillPaint)
+
+            x += spdBlockW + 10f * u
+        }
+
+        // Right/Center: Live Speed Curve Graph + Clean Trip Metrics
+        val remainingW = (innerRight - x).coerceAtLeast(140f * u)
+        if (!isPortrait) {
+            val graphW = if (config.showElevationGraph) (remainingW * 0.46f).coerceAtLeast(170f * u) else 0f
+            if (graphW > 0f) {
+                drawDjiSpeedGraph(canvas, x, capsuleTop + 16f * u, graphW, capsuleH - 32f * u, track, frame, config, u)
+                x += graphW + 22f * u
+            }
+            if (config.showTripStats) {
+                val statsW = (innerRight - x).coerceAtLeast(120f * u)
+                val colW = statsW / 3f
+                drawStatCell(canvas, x, capsuleTop + 36f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 14f * u, 28f * u, Color.WHITE, u)
+                drawStatCell(canvas, x + colW, capsuleTop + 36f * u, "ALTITUDE", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 14f * u, 28f * u, Color.WHITE, u)
+                drawStatCell(canvas, x + colW * 2f, capsuleTop + 36f * u, "GRADE", formatGrade(frame.gradePercent), 14f * u, 28f * u, gradeColor(frame.gradePercent), u)
+            }
+        } else {
+            // Portrait: compact metrics on top right, live speed sparkline underneath
+            if (config.showTripStats) {
+                val halfW = remainingW / 2f
+                drawStatCell(canvas, x, capsuleTop + 26f * u, "DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 13f * u, 23f * u, Color.WHITE, u)
+                drawStatCell(canvas, x + halfW, capsuleTop + 26f * u, "GRADE", formatGrade(frame.gradePercent), 13f * u, 23f * u, gradeColor(frame.gradePercent), u)
+            }
+            if (config.showElevationGraph) {
+                drawDjiSpeedGraph(canvas, x, capsuleTop + 76f * u, remainingW, 64f * u, track, frame, config, u)
+            }
+        }
+    }
+
+    // =========================================================================
+    // GARMIN & DJI SPECIALIZED WIDGET RENDERERS
+    // =========================================================================
+
+    private data class QuadTile(
+        val label: String,
+        val value: String,
+        val sub: String,
+        val barColor: Int,
+        val valueColor: Int
+    )
+
+    private fun drawEdgeTileRow(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        totalW: Float,
+        height: Float,
+        gap: Float,
+        tiles: List<QuadTile>,
+        opacity: Float,
+        u: Float
+    ) {
+        if (tiles.isEmpty()) return
+        val tileW = (totalW - gap * (tiles.size - 1)) / tiles.size
+        for (i in tiles.indices) {
+            val tl = left + i * (tileW + gap)
+            val t = tiles[i]
+            drawGlassCard(canvas, tl, top, tl + tileW, top + height, 12f * u, opacity, u)
+            // Signature Garmin Edge top category accent stripe
+            accentFillPaint.color = t.barColor
+            rectF.set(tl + 8f * u, top, tl + tileW - 8f * u, top + 5.5f * u)
+            canvas.drawRoundRect(rectF, 3f * u, 3f * u, accentFillPaint)
+
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 14f * u
+            labelPaint.color = Color.argb(190, 215, 224, 238)
+            canvas.drawText(t.label, tl + 14f * u, top + 25f * u, labelPaint)
+
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = (height * 0.38f).coerceAtMost(42f * u)
+            valuePaint.color = t.valueColor
+            canvas.drawText(t.value, tl + 14f * u, top + height * 0.67f, valuePaint)
+
+            labelPaint.textSize = 14f * u
+            labelPaint.color = Color.argb(175, 195, 208, 225)
+            canvas.drawText(t.sub, tl + 14f * u, top + height - 11f * u, labelPaint)
+        }
+    }
+
+    private fun drawGarminCompassTape(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        val cx = left + width * 0.5f
+        val heading = frame.headingDeg
+
+        // Center triangle pointer
+        accentFillPaint.color = config.accent.colorInt
+        pathA.reset()
+        pathA.moveTo(cx, top + 16f * u)
+        pathA.lineTo(cx - 7f * u, top + 5f * u)
+        pathA.lineTo(cx + 7f * u, top + 5f * u)
+        pathA.close()
+        canvas.drawPath(pathA, accentFillPaint)
+
+        // Draw sliding degree ticks across a 120-degree field of view
+        val fovDeg = 120.0
+        val padX = 16f * u
+        val usableW = (width - padX * 2f).coerceAtLeast(40f)
+        val startDeg = ((heading - fovDeg * 0.5) / 15.0).toInt() * 15 - 15
+        val endDeg = ((heading + fovDeg * 0.5) / 15.0).toInt() * 15 + 15
+
+        val tickBaseY = top + height - 22f * u
+        var d = startDeg
+        while (d <= endDeg) {
+            val diff = d - heading
+            val norm = (diff / (fovDeg * 0.5)).toFloat() // -1..1
+            if (norm in -1.0f..1.0f) {
+                val px = cx + norm * (usableW * 0.5f)
+                val normDeg = ((d % 360) + 360) % 360
+                val isCardinal = normDeg % 45 == 0
+                val alpha = ((1f - kotlin.math.abs(norm) * 0.72f) * 255f).toInt().coerceIn(40, 255)
+
+                strokePaint.color = Color.argb(alpha, 255, 255, 255)
+                strokePaint.strokeWidth = (if (isCardinal) 2.8f else 1.6f) * u
+                val tickH = (if (isCardinal) 12f else 7f) * u
+                canvas.drawLine(px, tickBaseY, px, tickBaseY - tickH, strokePaint)
+
+                if (isCardinal) {
+                    val dirLabel = when (normDeg) {
+                        0 -> "N"
+                        45 -> "NE"
+                        90 -> "E"
+                        135 -> "SE"
+                        180 -> "S"
+                        225 -> "SW"
+                        270 -> "W"
+                        315 -> "NW"
+                        else -> ""
+                    }
+                    labelPaint.textAlign = Paint.Align.CENTER
+                    labelPaint.textSize = (if (normDeg % 90 == 0) 20f else 16f) * u
+                    labelPaint.color = if (normDeg == 0) config.accent.colorInt else Color.argb(alpha, 240, 246, 255)
+                    canvas.drawText(dirLabel, px, top + height - 4f * u, labelPaint)
+                }
+            }
+            d += 15
+        }
+
+        // Exact numeric heading pill on right edge
+        labelPaint.textAlign = Paint.Align.RIGHT
+        labelPaint.textSize = 14f * u
+        labelPaint.color = Color.argb(200, 220, 232, 248)
+        canvas.drawText("${heading.roundToInt()}° ${cardinalFromDeg(heading)}", left + width - 12f * u, top + 19f * u, labelPaint)
+    }
+
+    private fun drawGarminVirbAnalogDial(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        size: Float,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        val cx = left + size * 0.5f
+        val cy = top + size * 0.5f
+        val outerR = size * 0.47f
+
+        // Classic Garmin dark gauge face + crisp bezel ring
+        if (cardOpacity > 0.01f) {
+            cardFillPaint.color = Color.argb(((cardOpacity + 0.12f).coerceAtMost(0.92f) * 255).toInt(), 10, 14, 22)
+            canvas.drawCircle(cx, cy, outerR, cardFillPaint)
+        } else {
+            subtleFillPaint.color = Color.argb(95, 8, 12, 18)
+            canvas.drawCircle(cx, cy, outerR, subtleFillPaint)
+        }
+        cardBorderPaint.color = Color.argb(145, 225, 235, 250)
+        cardBorderPaint.strokeWidth = 3.2f * u
+        canvas.drawCircle(cx, cy, outerR, cardBorderPaint)
+
+        val startAngle = 135f
+        val totalSweep = 270f
+        val maxVal = config.maxGaugeSpeedKmh.coerceAtLeast(20f)
+        val majorSteps = 6
+        val totalTicks = majorSteps * 5
+
+        // Ticks & Numbered Scale Labels (0, 10, 20, ..., 60)
+        for (i in 0..totalTicks) {
+            val frac = i.toFloat() / totalTicks
+            val angleDeg = startAngle + totalSweep * frac
+            val rad = Math.toRadians(angleDeg.toDouble())
+            val isMajor = i % 5 == 0
+            val rOuter = outerR - 8f * u
+            val rInner = rOuter - (if (isMajor) 16f else 8f) * u
+
+            strokePaint.color = if (isMajor) Color.WHITE else Color.argb(145, 210, 220, 235)
+            strokePaint.strokeWidth = (if (isMajor) 3.2f else 1.8f) * u
+            canvas.drawLine(
+                cx + (rInner * cos(rad)).toFloat(),
+                cy + (rInner * sin(rad)).toFloat(),
+                cx + (rOuter * cos(rad)).toFloat(),
+                cy + (rOuter * sin(rad)).toFloat(),
+                strokePaint
+            )
+
+            if (isMajor) {
+                val labelVal = ((maxVal * frac).roundToInt()).toString()
+                val rText = rInner - 18f * u
+                labelPaint.textAlign = Paint.Align.CENTER
+                labelPaint.textSize = size * 0.068f
+                labelPaint.color = Color.argb(225, 235, 242, 252)
+                canvas.drawText(
+                    labelVal,
+                    cx + (rText * cos(rad)).toFloat(),
+                    cy + (rText * sin(rad)).toFloat() + size * 0.024f,
+                    labelPaint
+                )
+            }
+        }
+
+        // Active colored outer arc highlight
+        val speedFrac = (frame.speedKmh.toFloat() / maxVal).coerceIn(0f, 1f)
+        val arcR = outerR - 4f * u
+        rectF.set(cx - arcR, cy - arcR, cx + arcR, cy + arcR)
+        arcActivePaint.color = config.accent.colorInt
+        arcActivePaint.strokeWidth = 5f * u
+        canvas.drawArc(rectF, startAngle, totalSweep * speedFrac, false, arcActivePaint)
+
+        // Classic Tapered Long Analog Needle
+        val needleRad = Math.toRadians((startAngle + totalSweep * speedFrac).toDouble())
+        val perpRad = needleRad + Math.PI * 0.5
+        val tipLen = outerR - 22f * u
+        val tailLen = size * 0.09f
+        val baseHalfW = 5.5f * u
+
+        pathA.reset()
+        pathA.moveTo(cx + (tipLen * cos(needleRad)).toFloat(), cy + (tipLen * sin(needleRad)).toFloat())
+        pathA.lineTo(cx - (tailLen * cos(needleRad)).toFloat() + (baseHalfW * cos(perpRad)).toFloat(), cy - (tailLen * sin(needleRad)).toFloat() + (baseHalfW * sin(perpRad)).toFloat())
+        pathA.lineTo(cx - (tailLen * cos(needleRad)).toFloat() - (baseHalfW * cos(perpRad)).toFloat(), cy - (tailLen * sin(needleRad)).toFloat() - (baseHalfW * sin(perpRad)).toFloat())
+        pathA.close()
+        accentFillPaint.color = config.accent.colorInt
+        canvas.drawPath(pathA, accentFillPaint)
+
+        // Metallic Center Cap
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(cx, cy, 10f * u, accentFillPaint)
+        accentFillPaint.color = Color.parseColor("#1B2230")
+        canvas.drawCircle(cx, cy, 5f * u, accentFillPaint)
+
+        // Bottom LCD Digital Readout inside the dial
+        setDropShadow(bigNumPaint, u)
+        bigNumPaint.textAlign = Paint.Align.CENTER
+        bigNumPaint.color = Color.WHITE
+        bigNumPaint.textSize = size * 0.165f
+        canvas.drawText(formatPrimarySpeed(frame, config.unit), cx, cy + size * 0.28f, bigNumPaint)
+        clearDropShadow(bigNumPaint)
+
+        labelPaint.textAlign = Paint.Align.CENTER
+        labelPaint.textSize = size * 0.068f
+        labelPaint.color = config.accent.colorInt
+        canvas.drawText(config.unit.shortSpeed, cx, cy + size * 0.37f, labelPaint)
+    }
+
+    private fun drawGarminHrZoneBar(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        frame: TelemetryFrame,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        val pad = 14f * u
+        val hr = frame.heartRateBpm
+
+        // Top row: HR + Zone + optional Power & Cadence
+        val headerY = top + 28f * u
+        if (hr != null) {
+            val z = hrZoneIndex(hr)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 24f * u
+            valuePaint.color = Color.parseColor("#FF453A")
+            canvas.drawText("♥", left + pad, headerY, valuePaint)
+            valuePaint.color = Color.WHITE
+            canvas.drawText(" $hr BPM", left + pad + 18f * u, headerY, valuePaint)
+
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 15f * u
+            labelPaint.color = hrZoneColor(z)
+            canvas.drawText("Z$z", left + pad + 126f * u, headerY - 2f * u, labelPaint)
+        }
+
+        val extras = buildList {
+            frame.powerWatts?.let { add("⚡ ${it}W") }
+            frame.cadenceRpm?.let { add("⟳ ${it} RPM") }
+        }.joinToString("   ")
+        if (extras.isNotEmpty()) {
+            valuePaint.textAlign = Paint.Align.RIGHT
+            valuePaint.textSize = 20f * u
+            valuePaint.color = Color.argb(235, 240, 246, 255)
+            canvas.drawText(extras, left + width - pad, headerY, valuePaint)
+        }
+
+        // Bottom 5-zone color bar (Z1..Z5)
+        val barTop = top + height - 22f * u
+        val barH = 10f * u
+        val segGap = 4f * u
+        val totalBarW = (width - pad * 2f).coerceAtLeast(50f)
+        val segW = (totalBarW - segGap * 4f) / 5f
+        val activeZone = hr?.let { hrZoneIndex(it) } ?: 0
+
+        for (z in 1..5) {
+            val sl = left + pad + (z - 1) * (segW + segGap)
+            val baseCol = hrZoneColor(z)
+            val alpha = if (activeZone == 0 || z <= activeZone) 235 else 65
+            accentFillPaint.color = Color.argb(alpha, Color.red(baseCol), Color.green(baseCol), Color.blue(baseCol))
+            rectF.set(sl, barTop, sl + segW, barTop + barH)
+            canvas.drawRoundRect(rectF, 4f * u, 4f * u, accentFillPaint)
+        }
+    }
+
+    private fun drawClimbProGraph(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        drawGlassCard(canvas, left, top, left + width, top + height, 14f * u, cardOpacity, u)
+        val profile = track.elevationProfile
+        if (profile.size < 2) return
+        val grades = track.gradeProfile
+
+        val padX = 14f * u
+        val padTop = 26f * u
+        val padBottom = 10f * u
+        val gLeft = left + padX
+        val gTop = top + padTop
+        val gW = (width - padX * 2f).coerceAtLeast(20f)
+        val gH = (height - padTop - padBottom).coerceAtLeast(16f)
+        val gBottom = gTop + gH
+
+        // Header: CLIMBPRO badge + Elevation Gain & Current Grade
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = 14f * u
+        labelPaint.color = Color.parseColor("#FF9F0A")
+        canvas.drawText("CLIMBPRO ELEVATION", gLeft, top + 18f * u, labelPaint)
+
+        valuePaint.textAlign = Paint.Align.RIGHT
+        valuePaint.textSize = 16f * u
+        valuePaint.color = Color.WHITE
+        canvas.drawText(
+            "+${formatElev(frame.elevationGainM, config.unit)}${config.unit.shortElev.lowercase()}  •  ${formatGrade(frame.gradePercent)}",
+            left + width - padX,
+            top + 18f * u,
+            valuePaint
+        )
+
+        // Draw color-graded ClimbPro vertical slices!
+        val prog = frame.progress.coerceIn(0f, 1f)
+        val count = profile.size
+        for (i in 0 until count - 1) {
+            val f0 = i.toFloat() / (count - 1)
+            val f1 = (i + 1).toFloat() / (count - 1)
+            val x0 = gLeft + f0 * gW
+            val x1 = gLeft + f1 * gW + 0.6f
+            val y0 = gBottom - profile[i] * gH
+            val y1 = gBottom - profile[i + 1] * gH
+
+            val gPct = if (i < grades.size) grades[i] else 0f
+            val col = climbProColor(gPct)
+            val isPast = f1 <= prog
+            val alpha = if (isPast) 85 else 195
+
+            pathB.reset()
+            pathB.moveTo(x0, gBottom)
+            pathB.lineTo(x0, y0)
+            pathB.lineTo(x1, y1)
+            pathB.lineTo(x1, gBottom)
+            pathB.close()
+
+            subtleFillPaint.color = Color.argb(alpha, Color.red(col), Color.green(col), Color.blue(col))
+            canvas.drawPath(pathB, subtleFillPaint)
+        }
+
+        // Crisp white contour ridge line
+        pathA.reset()
+        for (i in profile.indices) {
+            val px = gLeft + (i.toFloat() / (count - 1)) * gW
+            val py = gBottom - profile[i] * gH
+            if (i == 0) pathA.moveTo(px, py) else pathA.lineTo(px, py)
+        }
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 2.6f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Current Position Marker Pin
+        val markerX = gLeft + prog * gW
+        val idxF = prog * (count - 1)
+        val idx0 = idxF.toInt().coerceIn(0, count - 1)
+        val idx1 = min(count - 1, idx0 + 1)
+        val elevNorm = profile[idx0] + (profile[idx1] - profile[idx0]) * (idxF - idx0)
+        val markerY = gBottom - elevNorm * gH
+
+        strokePaint.color = Color.WHITE
+        strokePaint.strokeWidth = 2.2f * u
+        canvas.drawLine(markerX, gTop, markerX, gBottom, strokePaint)
+        accentFillPaint.color = Color.parseColor("#00E5FF")
+        canvas.drawCircle(markerX, markerY, 7f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(markerX, markerY, 3.5f * u, accentFillPaint)
+    }
+
+    private fun drawDjiSpeedGraph(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        u: Float
+    ) {
+        val profile = if (track.speedProfile.size >= 2) track.speedProfile else track.elevationProfile
+        if (profile.size < 2) return
+
+        val padTop = 18f * u
+        val gTop = top + padTop
+        val gH = (height - padTop - 4f * u).coerceAtLeast(14f)
+        val gBottom = gTop + gH
+
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = 13f * u
+        labelPaint.color = Color.argb(180, 210, 224, 240)
+        canvas.drawText("SPEED CURVE", left, top + 12f * u, labelPaint)
+
+        labelPaint.textAlign = Paint.Align.RIGHT
+        labelPaint.textSize = 13f * u
+        labelPaint.color = Color.argb(180, 210, 224, 240)
+        canvas.drawText("MAX ${String.format(Locale.US, "%.0f", track.maxSpeedMps * 3.6)}", left + width, top + 12f * u, labelPaint)
+
+        pathA.reset()
+        pathB.reset()
+        for (i in profile.indices) {
+            val frac = i.toFloat() / (profile.size - 1)
+            val px = left + frac * width
+            val py = gBottom - profile[i] * gH
+            if (i == 0) {
+                pathA.moveTo(px, py)
+                pathB.moveTo(px, gBottom)
+                pathB.lineTo(px, py)
+            } else {
+                pathA.lineTo(px, py)
+                pathB.lineTo(px, py)
+            }
+        }
+        pathB.lineTo(left + width, gBottom)
+        pathB.close()
+
+        val ac = config.accent.colorInt
+        subtleFillPaint.shader = LinearGradient(
+            0f, gTop, 0f, gBottom,
+            Color.argb(105, Color.red(ac), Color.green(ac), Color.blue(ac)),
+            Color.argb(8, Color.red(ac), Color.green(ac), Color.blue(ac)),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(pathB, subtleFillPaint)
+        subtleFillPaint.shader = null
+
+        strokePaint.color = ac
+        strokePaint.strokeWidth = 2.6f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        val prog = frame.progress.coerceIn(0f, 1f)
+        val mx = left + prog * width
+        val idxF = prog * (profile.size - 1)
+        val idx0 = idxF.toInt().coerceIn(0, profile.lastIndex)
+        val idx1 = min(profile.lastIndex, idx0 + 1)
+        val valNorm = profile[idx0] + (profile[idx1] - profile[idx0]) * (idxF - idx0)
+        val my = gBottom - valNorm * gH
+
+        accentFillPaint.color = Color.argb(95, Color.red(ac), Color.green(ac), Color.blue(ac))
+        canvas.drawCircle(mx, my, 10f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(mx, my, 4.2f * u, accentFillPaint)
+    }
+
+    private fun hrZoneIndex(bpm: Int): Int = when {
+        bpm < 115 -> 1
+        bpm < 135 -> 2
+        bpm < 155 -> 3
+        bpm < 172 -> 4
+        else -> 5
+    }
+
+    private fun hrZoneColor(zone: Int): Int = when (zone) {
+        1 -> Color.parseColor("#8E8E93") // Gray recovery
+        2 -> Color.parseColor("#0A84FF") // Blue endurance
+        3 -> Color.parseColor("#30D158") // Green tempo
+        4 -> Color.parseColor("#FF9F0A") // Orange threshold
+        else -> Color.parseColor("#FF453A") // Red max
+    }
+
+    private fun climbProColor(gradePct: Float): Int = when {
+        gradePct >= 12f -> Color.parseColor("#BF1932")  // Extreme steep crimson
+        gradePct >= 9f -> Color.parseColor("#FF453A")   // Steep red
+        gradePct >= 6f -> Color.parseColor("#FF9F0A")   // Hard climb orange
+        gradePct >= 3f -> Color.parseColor("#FFD60A")   // Moderate yellow
+        else -> Color.parseColor("#30D158")             // Gentle/flat green
     }
 
     // =========================================================================

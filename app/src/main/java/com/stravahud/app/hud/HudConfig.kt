@@ -4,6 +4,9 @@ import android.graphics.Color
 
 enum class HudPreset(val title: String, val subtitle: String) {
     INSTA360_SPORT("Insta360 Sport", "Arc speedometer + glass telemetry & GPS map"),
+    GARMIN_VIRB("Garmin VIRB Classic", "Dial jarum berangka + kompas pita atas + HR zone"),
+    GARMIN_EDGE_CLIMBPRO("Garmin Edge / ClimbPro", "Grid cyclocomp + grafik tanjakan berwarna ClimbPro"),
+    DJI_MIMO("DJI Mimo Action", "Kapsul tipis modern + grafik kecepatan live"),
     GOPRO_TELEMETRY("GoPro Quik", "Radial dial gauge + vector GPS & terrain"),
     STRAVA_PRO("Strava Pro", "Bold Strava stats + elevation graph & route"),
     REELS_VERTICAL("Reels / TikTok", "Safe-zone layout khusus video vertikal 9:16"),

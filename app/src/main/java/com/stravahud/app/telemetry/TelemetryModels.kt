@@ -103,7 +103,9 @@ data class TelemetryTrack(
     val startEpochMs: Long,
     val mapProjection: MapProjection,
     val mapPoints: List<Pair<Float, Float>>,
-    val elevationProfile: FloatArray
+    val elevationProfile: FloatArray,
+    val gradeProfile: FloatArray = FloatArray(0),
+    val speedProfile: FloatArray = FloatArray(0)
 ) {
     fun sampleAt(timeSecInput: Double): TelemetryFrame {
         if (points.isEmpty()) {

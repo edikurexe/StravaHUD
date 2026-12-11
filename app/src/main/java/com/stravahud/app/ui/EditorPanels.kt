@@ -417,7 +417,7 @@ fun StylePresetTab(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        SectionCard(title = "Preset Gaya HUD (Insta360 / GoPro / Strava)") {
+        SectionCard(title = "Preset Gaya HUD (Garmin / Insta360 / GoPro / DJI)") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 HudPreset.entries.forEach { preset ->
                     val selected = state.hudConfig.preset == preset
