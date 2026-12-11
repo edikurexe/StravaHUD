@@ -16,9 +16,11 @@ import androidx.annotation.OptIn
 import androidx.core.content.FileProvider
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.Size
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
@@ -27,7 +29,6 @@ import androidx.media3.transformer.ExportException
 import androidx.media3.transformer.ExportResult
 import androidx.media3.transformer.ProgressHolder
 import androidx.media3.transformer.Transformer
-import com.google.common.collect.ImmutableList
 import com.stravahud.app.hud.ExportResolution
 import com.stravahud.app.hud.HudConfig
 import com.stravahud.app.hud.HudRenderer
@@ -53,6 +54,79 @@ class VideoExporter(private val context: Context) {
     private var activeTransformer: Transformer? = null
     private var progressRunnable: Runnable? = null
 
+    /**
+     * Double-buffered dynamic BitmapOverlay: alternates between two pre-allocated Bitmaps so
+     * Media3's BitmapOverlay always detects a new reference and re-uploads the HUD texture on
+     * every frame without per-frame Bitmap allocations.
+     */
+    private class HudBitmapOverlay(
+        private val track: TelemetryTrack,
+        private val hudConfig: HudConfig,
+        private val timeOffsetSec: Double,
+        private val isBlackBlend: Boolean
+    ) : BitmapOverlay() {
+
+        private val renderer = HudRenderer()
+        private var videoWidth = 1920
+        private var videoHeight = 1080
+        private var bitmapA: Bitmap? = null
+        private var bitmapB: Bitmap? = null
+        private var canvasA: Canvas? = null
+        private var canvasB: Canvas? = null
+        private var useA = true
+
+        override fun configure(videoSize: Size) {
+            super.configure(videoSize)
+            videoWidth = videoSize.width.coerceAtLeast(2)
+            videoHeight = videoSize.height.coerceAtLeast(2)
+            allocateBuffers()
+        }
+
+        private fun allocateBuffers() {
+            bitmapA?.recycle()
+            bitmapB?.recycle()
+            val a = Bitmap.createBitmap(videoWidth, videoHeight, Bitmap.Config.ARGB_8888)
+            val b = Bitmap.createBitmap(videoWidth, videoHeight, Bitmap.Config.ARGB_8888)
+            bitmapA = a
+            bitmapB = b
+            canvasA = Canvas(a)
+            canvasB = Canvas(b)
+        }
+
+        override fun getBitmap(presentationTimeUs: Long): Bitmap {
+            if (bitmapA == null || bitmapB == null) {
+                allocateBuffers()
+            }
+            val bmp = if (useA) bitmapA!! else bitmapB!!
+            val c = if (useA) canvasA!! else canvasB!!
+            useA = !useA
+
+            c.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            val timeSec = (presentationTimeUs / 1_000_000.0) + timeOffsetSec
+            val frame = track.sampleAt(timeSec)
+            renderer.draw(
+                canvas = c,
+                width = videoWidth,
+                height = videoHeight,
+                track = track,
+                frame = frame,
+                config = hudConfig,
+                isBlackBlendMode = isBlackBlend
+            )
+            return bmp
+        }
+
+        override fun release() {
+            super.release()
+            bitmapA?.recycle()
+            bitmapB?.recycle()
+            bitmapA = null
+            bitmapB = null
+            canvasA = null
+            canvasB = null
+        }
+    }
+
     fun exportVideoWithHud(
         videoUri: Uri,
         track: TelemetryTrack,
@@ -62,25 +136,14 @@ class VideoExporter(private val context: Context) {
         onCompleted: (ExportCompletedInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        val renderer = HudRenderer()
-        val overlay = object : CanvasOverlay(/* useInputFrameDimensions = */ true) {
-            override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                val timeSec = (presentationTimeUs / 1_000_000.0) + syncOffsetSec
-                val frame = track.sampleAt(timeSec)
-                renderer.draw(
-                    canvas = canvas,
-                    width = canvas.width,
-                    height = canvas.height,
-                    track = track,
-                    frame = frame,
-                    config = hudConfig,
-                    isBlackBlendMode = false
-                )
-            }
-        }
+        val overlay: TextureOverlay = HudBitmapOverlay(
+            track = track,
+            hudConfig = hudConfig,
+            timeOffsetSec = syncOffsetSec,
+            isBlackBlend = false
+        )
 
-        val effects = Effects(emptyList(), listOf(OverlayEffect(ImmutableList.of(overlay))))
+        val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
         val mediaItem = MediaItem.fromUri(videoUri)
         val editedItem = EditedMediaItem.Builder(mediaItem)
             .setEffects(effects)
@@ -120,27 +183,15 @@ class VideoExporter(private val context: Context) {
             return
         }
 
-        val renderer = HudRenderer()
-        val isBlackBlend = bgMode == OverlayBackgroundMode.BLACK_SCREEN
-        val overlay = object : CanvasOverlay(/* useInputFrameDimensions = */ true) {
-            override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
-                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
-                val timeSec = startSec + (presentationTimeUs / 1_000_000.0)
-                val frame = track.sampleAt(timeSec)
-                renderer.draw(
-                    canvas = canvas,
-                    width = canvas.width,
-                    height = canvas.height,
-                    track = track,
-                    frame = frame,
-                    config = hudConfig,
-                    isBlackBlendMode = isBlackBlend
-                )
-            }
-        }
+        val overlay: TextureOverlay = HudBitmapOverlay(
+            track = track,
+            hudConfig = hudConfig,
+            timeOffsetSec = startSec,
+            isBlackBlend = (bgMode == OverlayBackgroundMode.BLACK_SCREEN)
+        )
 
         val durationMs = (durationSec.coerceAtLeast(1.0) * 1000.0).toLong()
-        val effects = Effects(emptyList(), listOf(OverlayEffect(ImmutableList.of(overlay))))
+        val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
         val mediaItem = MediaItem.Builder()
             .setUri(Uri.fromFile(bgFile))
             .setImageDurationMs(durationMs)
