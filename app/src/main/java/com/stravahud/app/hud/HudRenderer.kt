@@ -147,9 +147,9 @@ class HudRenderer {
             clearDropShadow(valuePaint)
         }
 
-        // Top-Right: Authentic Clean Floating GPS Route Trace
+        // Top-Right: Classic Clean Full-Route GPS Mini-Map
         if (config.showMiniMap && track.hasGps) {
-            val mapSize = (if (isPortrait) 185f else 210f) * u
+            val mapSize = (if (isPortrait) 205f else 215f) * u
             drawMiniMapCard(
                 canvas,
                 w - margin - mapSize,
@@ -159,9 +159,9 @@ class HudRenderer {
                 track,
                 frame,
                 config,
-                cardOpacity * 0.4f,
+                cardOpacity,
                 u,
-                showCard = false
+                showCard = true
             )
         }
 
@@ -1039,7 +1039,7 @@ class HudRenderer {
         val drawW = (width - pad * 2f).coerceAtLeast(10f)
         val drawH = (height - pad * 2f).coerceAtLeast(10f)
 
-        // Full route track path
+        // Full route track path (single clean full map — no messy overlapping trails!)
         pathA.reset()
         for (i in pts.indices) {
             val px = left + pad + pts[i].first * drawW
@@ -1047,44 +1047,26 @@ class HudRenderer {
             if (i == 0) pathA.moveTo(px, py) else pathA.lineTo(px, py)
         }
 
-        // Dark outline under route for crisp contrast on bright footage
-        strokePaint.color = Color.argb(150, 0, 0, 0)
-        strokePaint.strokeWidth = 8.5f * u
+        // Dark outline under route for crisp daylight contrast
+        strokePaint.color = Color.argb(if (highContrastActive) 210 else 160, 0, 0, 0)
+        strokePaint.strokeWidth = 8.8f * u
         canvas.drawPath(pathA, strokePaint)
 
-        // Remaining route line
-        strokePaint.color = Color.argb(135, 255, 255, 255)
-        strokePaint.strokeWidth = 4.2f * u
+        // Crisp solid full-map route line
+        strokePaint.color = Color.argb(242, 255, 255, 255)
+        strokePaint.strokeWidth = 4.4f * u
         canvas.drawPath(pathA, strokePaint)
 
-        // Completed route trail in accent color
-        val completedIdx = ((pts.size - 1) * frame.progress).toInt().coerceIn(0, pts.lastIndex)
-        if (completedIdx >= 1) {
-            pathB.reset()
-            for (i in 0..completedIdx) {
-                val px = left + pad + pts[i].first * drawW
-                val py = top + pad + pts[i].second * drawH
-                if (i == 0) pathB.moveTo(px, py) else pathB.lineTo(px, py)
-            }
-            val dotX = left + pad + frame.mapNormX * drawW
-            val dotY = top + pad + frame.mapNormY * drawH
-            pathB.lineTo(dotX, dotY)
-
-            strokePaint.color = config.accent.colorInt
-            strokePaint.strokeWidth = 5.2f * u
-            canvas.drawPath(pathB, strokePaint)
-        }
-
-        // Current position glowing halo + solid dot
+        // Current position glowing halo + accent ring + bright core dot
         val curX = left + pad + frame.mapNormX * drawW
         val curY = top + pad + frame.mapNormY * drawH
         val ac = config.accent.colorInt
-        accentFillPaint.color = Color.argb(90, Color.red(ac), Color.green(ac), Color.blue(ac))
-        canvas.drawCircle(curX, curY, 14f * u, accentFillPaint)
+        accentFillPaint.color = Color.argb(110, Color.red(ac), Color.green(ac), Color.blue(ac))
+        canvas.drawCircle(curX, curY, 15f * u, accentFillPaint)
         accentFillPaint.color = ac
-        canvas.drawCircle(curX, curY, 8f * u, accentFillPaint)
+        canvas.drawCircle(curX, curY, 8.8f * u, accentFillPaint)
         accentFillPaint.color = Color.WHITE
-        canvas.drawCircle(curX, curY, 4.2f * u, accentFillPaint)
+        canvas.drawCircle(curX, curY, 4.4f * u, accentFillPaint)
 
         // Small "N" north indicator in top-right corner of map
         labelPaint.textAlign = Paint.Align.RIGHT
@@ -1341,19 +1323,23 @@ class HudRenderer {
         val margin = 38f * u
         val bottomY = h - (if (isPortrait) h * 0.08f else margin)
 
-        // Top-Center: Classic Garmin VIRB Scrolling Horizontal Compass Tape
+        // Top-Left / Center: Classic Garmin VIRB Scrolling Horizontal Compass Tape
+        val mapSize = (if (isPortrait) 200f else 210f) * u
         if (config.showCompassClock) {
-            val tapeW = (if (isPortrait) w * 0.56f else 430f * u).coerceAtMost(w - margin * 2f)
+            val maxAvailW = if (isPortrait && config.showMiniMap && track.hasGps) {
+                (w - margin * 2f - mapSize - 14f * u).coerceAtLeast(180f * u)
+            } else {
+                430f * u
+            }
+            val tapeW = maxAvailW.coerceAtMost(w - margin * 2f)
             val tapeH = 66f * u
-            val tapeLeft = (w - tapeW) * 0.5f
-            drawGarminCompassTape(canvas, tapeLeft, margin * 0.85f, tapeW, tapeH, frame, config, cardOpacity, u)
+            val tapeLeft = if (isPortrait && config.showMiniMap && track.hasGps) margin else (w - tapeW) * 0.5f
+            drawGarminCompassTape(canvas, tapeLeft, margin, tapeW, tapeH, frame, config, cardOpacity, u)
         }
 
-        // Top-Right: Garmin VIRB Route Map
+        // Top-Right: Classic Garmin VIRB Route Map at consistent top-right corner
         if (config.showMiniMap && track.hasGps) {
-            val mapSize = (if (isPortrait) 175f else 210f) * u
-            val mapTop = if (isPortrait && config.showCompassClock) margin + 80f * u else margin
-            drawMiniMapCard(canvas, w - margin - mapSize, mapTop, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
         }
 
         // Bottom-Left: Classic Full-Circle Garmin VIRB Analog Dial with Numbers & Long Needle
@@ -1563,10 +1549,10 @@ class HudRenderer {
             clearDropShadow(valuePaint)
         }
 
-        // Top-Right: Minimal DJI Vector GPS Map (subtle glow, no heavy box)
+        // Top-Right: Classic Clean GPS Map Card
         if (config.showMiniMap && track.hasGps) {
-            val mapSize = (if (isPortrait) 185f else 205f) * u
-            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, cardOpacity * 0.45f, u, showCard = false)
+            val mapSize = (if (isPortrait) 200f else 210f) * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
         }
 
         // Floating Biometrics Mini Pill above main capsule

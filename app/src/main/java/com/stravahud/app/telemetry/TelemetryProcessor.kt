@@ -249,10 +249,15 @@ object TelemetryProcessor {
         var minLon = Double.MAX_VALUE
         var maxLon = -Double.MAX_VALUE
         for (i in lats.indices) {
+            // Skip uninitialized (0, 0) GPS points when computing map bounds
+            if (lats[i] == 0.0 && lons[i] == 0.0) continue
             if (lats[i] < minLat) minLat = lats[i]
             if (lats[i] > maxLat) maxLat = lats[i]
             if (lons[i] < minLon) minLon = lons[i]
             if (lons[i] > maxLon) maxLon = lons[i]
+        }
+        if (minLat == Double.MAX_VALUE) {
+            minLat = 0.0; maxLat = 0.0; minLon = 0.0; maxLon = 0.0
         }
         val avgLat = (minLat + maxLat) * 0.5
         val cosLat = cos(avgLat * PI / 180.0).coerceAtLeast(0.1)
@@ -284,14 +289,25 @@ object TelemetryProcessor {
         projection: MapProjection,
         maxCount: Int
     ): List<Pair<Float, Float>> {
-        val n = lats.size
-        if (n <= maxCount) {
-            return List(n) { i -> projection.project(lats[i], lons[i]) }
+        val validIndices = IntArray(lats.size)
+        var validCount = 0
+        for (i in lats.indices) {
+            if (lats[i] != 0.0 || lons[i] != 0.0) {
+                validIndices[validCount++] = i
+            }
+        }
+        if (validCount == 0) return emptyList()
+        if (validCount <= maxCount) {
+            return List(validCount) { k ->
+                val idx = validIndices[k]
+                projection.project(lats[idx], lons[idx])
+            }
         }
         val result = ArrayList<Pair<Float, Float>>(maxCount)
-        val step = (n - 1).toDouble() / (maxCount - 1)
+        val step = (validCount - 1).toDouble() / (maxCount - 1)
         for (i in 0 until maxCount) {
-            val idx = min(n - 1, (i * step).toInt())
+            val k = min(validCount - 1, (i * step).toInt())
+            val idx = validIndices[k]
             result.add(projection.project(lats[idx], lons[idx]))
         }
         return result
