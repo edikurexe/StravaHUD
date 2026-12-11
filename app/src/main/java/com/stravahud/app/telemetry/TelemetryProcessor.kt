@@ -1,0 +1,347 @@
+package com.stravahud.app.telemetry
+
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import java.io.ByteArrayInputStream
+import kotlin.math.PI
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
+
+object TelemetryProcessor {
+
+    private const val EARTH_RADIUS_M = 6371000.0
+
+    fun loadFromUri(context: Context, uri: Uri): TelemetryTrack {
+        val fileName = resolveFileName(context, uri) ?: "Activity"
+        val bytes = context.contentResolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Tidak bisa membuka file telemetri")
+
+        if (bytes.isEmpty()) {
+            throw IllegalArgumentException("File kosong")
+        }
+
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        val (format, trackName, rawPoints) = when {
+            ext == "fit" || FitParser.isFitHeader(bytes) -> {
+                val res = FitParser.parse(bytes)
+                Triple("FIT", res.trackName ?: fileName.substringBeforeLast('.'), res.points)
+            }
+
+            ext == "tcx" || looksLikeTcx(bytes) -> {
+                val res = TcxParser.parse(ByteArrayInputStream(bytes))
+                Triple("TCX", res.trackName ?: fileName.substringBeforeLast('.'), res.points)
+            }
+
+            else -> {
+                val res = GpxParser.parse(ByteArrayInputStream(bytes))
+                Triple("GPX", res.trackName ?: fileName.substringBeforeLast('.'), res.points)
+            }
+        }
+
+        if (rawPoints.size < 2) {
+            throw IllegalArgumentException("Data GPS/telemetri terlalu sedikit (minimal 2 titik)")
+        }
+
+        return buildTrack(
+            name = trackName.ifBlank { "Strava Activity" },
+            sourceFormat = format,
+            rawPoints = rawPoints
+        )
+    }
+
+    fun buildTrack(
+        name: String,
+        sourceFormat: String,
+        rawPoints: List<RawTelemetryPoint>
+    ): TelemetryTrack {
+        val sorted = rawPoints.sortedBy { it.epochMs }
+        val startEpochMs = sorted.first().epochMs
+
+        var lastLat = sorted.firstNotNullOfOrNull { it.lat } ?: 0.0
+        var lastLon = sorted.firstNotNullOfOrNull { it.lon } ?: 0.0
+        var lastEle = sorted.firstNotNullOfOrNull { it.elevationM } ?: 0.0
+        val hasGps = sorted.any { it.lat != null && it.lon != null }
+
+        val n = sorted.size
+        val times = DoubleArray(n)
+        val lats = DoubleArray(n)
+        val lons = DoubleArray(n)
+        val eles = DoubleArray(n)
+        val dists = DoubleArray(n)
+        val rawSpeeds = DoubleArray(n)
+        val rawGrades = DoubleArray(n)
+        val headings = DoubleArray(n)
+        val elevGains = DoubleArray(n)
+
+        var cumDist = 0.0
+        var cumGain = 0.0
+        var lastGainRefEle = lastEle
+        var lastHeading = 0.0
+
+        for (i in 0 until n) {
+            val r = sorted[i]
+            val tSec = if (i == 0) 0.0 else max(times[i - 1], (r.epochMs - startEpochMs) / 1000.0)
+            times[i] = tSec
+
+            val lat = r.lat ?: lastLat
+            val lon = r.lon ?: lastLon
+            val ele = r.elevationM ?: lastEle
+            lats[i] = lat
+            lons[i] = lon
+            eles[i] = ele
+
+            if (i > 0) {
+                val stepDist = if (r.distanceM != null && r.distanceM >= cumDist) {
+                    r.distanceM - cumDist
+                } else if (hasGps) {
+                    haversineMeters(lastLat, lastLon, lat, lon)
+                } else {
+                    0.0
+                }
+                cumDist = r.distanceM?.coerceAtLeast(cumDist) ?: (cumDist + stepDist)
+
+                val dt = (tSec - times[i - 1]).coerceAtLeast(0.0)
+                val computedSpd = if (dt > 0.05) stepDist / dt else 0.0
+                rawSpeeds[i] = (r.speedMps ?: computedSpd).coerceIn(0.0, 45.0)
+
+                if (hasGps && stepDist > 0.8) {
+                    lastHeading = computeBearingDeg(lastLat, lastLon, lat, lon)
+                }
+
+                // Elevation gain with 1.5m hysteresis to suppress GPS altitude jitter
+                val deltaEle = ele - lastGainRefEle
+                if (deltaEle >= 1.5) {
+                    cumGain += deltaEle
+                    lastGainRefEle = ele
+                } else if (deltaEle <= -1.5) {
+                    lastGainRefEle = ele
+                }
+            } else {
+                rawSpeeds[i] = (r.speedMps ?: 0.0).coerceIn(0.0, 45.0)
+            }
+
+            dists[i] = cumDist
+            elevGains[i] = cumGain
+            headings[i] = lastHeading
+            lastLat = lat
+            lastLon = lon
+            lastEle = ele
+        }
+
+        // Smooth speed with small 3-point weighted window so dial doesn't jitter
+        val smoothSpeeds = DoubleArray(n)
+        for (i in 0 until n) {
+            var sum = 0.0
+            var wSum = 0.0
+            for (k in (i - 2).coerceAtLeast(0)..(i + 2).coerceAtMost(n - 1)) {
+                val w = 3.0 - kotlin.math.abs(k - i)
+                sum += rawSpeeds[k] * w
+                wSum += w
+            }
+            smoothSpeeds[i] = if (wSum > 0.0) sum / wSum else rawSpeeds[i]
+        }
+
+        // Compute smoothed gradient (%) over ~30m horizontal window (or use FIT grade if available)
+        for (i in 0 until n) {
+            val fitGrade = sorted[i].gradePercent
+            if (fitGrade != null) {
+                rawGrades[i] = fitGrade.coerceIn(-30.0, 35.0)
+            } else {
+                var back = i
+                while (back > 0 && (dists[i] - dists[back]) < 25.0) back--
+                var fwd = i
+                while (fwd < n - 1 && (dists[fwd] - dists[i]) < 25.0) fwd++
+                val dDist = dists[fwd] - dists[back]
+                val dEle = eles[fwd] - eles[back]
+                rawGrades[i] = if (dDist >= 10.0) ((dEle / dDist) * 100.0).coerceIn(-30.0, 35.0) else 0.0
+            }
+        }
+
+        val points = ArrayList<TelemetryPoint>(n)
+        var maxSpeed = 0.0
+        var minEle = Double.MAX_VALUE
+        var maxEle = -Double.MAX_VALUE
+        var hasHr = false
+        var hasCad = false
+        var hasPower = false
+
+        for (i in 0 until n) {
+            val r = sorted[i]
+            val spd = smoothSpeeds[i]
+            val ele = eles[i]
+            if (spd > maxSpeed) maxSpeed = spd
+            if (ele < minEle) minEle = ele
+            if (ele > maxEle) maxEle = ele
+            if (r.heartRateBpm != null) hasHr = true
+            if (r.cadenceRpm != null) hasCad = true
+            if (r.powerWatts != null) hasPower = true
+
+            points.add(
+                TelemetryPoint(
+                    timeSec = times[i],
+                    epochMs = r.epochMs,
+                    lat = lats[i],
+                    lon = lons[i],
+                    elevationM = ele,
+                    speedMps = spd,
+                    distanceM = dists[i],
+                    elevationGainM = elevGains[i],
+                    gradePercent = rawGrades[i],
+                    heartRateBpm = r.heartRateBpm,
+                    cadenceRpm = r.cadenceRpm,
+                    powerWatts = r.powerWatts,
+                    headingDeg = headings[i],
+                    temperatureC = r.temperatureC
+                )
+            )
+        }
+
+        if (minEle == Double.MAX_VALUE) {
+            minEle = 0.0
+            maxEle = 0.0
+        }
+
+        val durationSec = points.last().timeSec.coerceAtLeast(1.0)
+        val totalDistanceM = points.last().distanceM
+        val avgSpeed = totalDistanceM / durationSec
+
+        val projection = computeMapProjection(lats, lons)
+        val mapPoints = downsampleMapPoints(lats, lons, projection, maxCount = 320)
+        val elevProfile = buildElevationProfile(points, minEle, maxEle, sampleCount = 160)
+
+        return TelemetryTrack(
+            name = name,
+            sourceFormat = sourceFormat,
+            points = points,
+            durationSec = durationSec,
+            totalDistanceM = totalDistanceM,
+            maxSpeedMps = maxSpeed,
+            avgSpeedMps = avgSpeed,
+            minElevationM = minEle,
+            maxElevationM = maxEle,
+            totalElevationGainM = points.last().elevationGainM,
+            hasGps = hasGps,
+            hasHeartRate = hasHr,
+            hasCadence = hasCad,
+            hasPower = hasPower,
+            startEpochMs = startEpochMs,
+            mapProjection = projection,
+            mapPoints = mapPoints,
+            elevationProfile = elevProfile
+        )
+    }
+
+    private fun computeMapProjection(lats: DoubleArray, lons: DoubleArray): MapProjection {
+        var minLat = Double.MAX_VALUE
+        var maxLat = -Double.MAX_VALUE
+        var minLon = Double.MAX_VALUE
+        var maxLon = -Double.MAX_VALUE
+        for (i in lats.indices) {
+            if (lats[i] < minLat) minLat = lats[i]
+            if (lats[i] > maxLat) maxLat = lats[i]
+            if (lons[i] < minLon) minLon = lons[i]
+            if (lons[i] > maxLon) maxLon = lons[i]
+        }
+        val avgLat = (minLat + maxLat) * 0.5
+        val cosLat = cos(avgLat * PI / 180.0).coerceAtLeast(0.1)
+        val spanX = ((maxLon - minLon) * cosLat).coerceAtLeast(1e-6)
+        val spanY = (maxLat - minLat).coerceAtLeast(1e-6)
+        val maxSpan = max(spanX, spanY)
+        val pad = 0.08
+        val usable = 1.0 - pad * 2.0
+        val scale = usable / maxSpan
+        val offsetX = (1.0 - spanX * scale) * 0.5
+        val offsetY = (1.0 - spanY * scale) * 0.5
+        return MapProjection(
+            minLat = minLat,
+            maxLat = maxLat,
+            minLon = minLon,
+            maxLon = maxLon,
+            cosLat = cosLat,
+            spanX = spanX,
+            spanY = spanY,
+            scale = scale,
+            offsetX = offsetX,
+            offsetY = offsetY
+        )
+    }
+
+    private fun downsampleMapPoints(
+        lats: DoubleArray,
+        lons: DoubleArray,
+        projection: MapProjection,
+        maxCount: Int
+    ): List<Pair<Float, Float>> {
+        val n = lats.size
+        if (n <= maxCount) {
+            return List(n) { i -> projection.project(lats[i], lons[i]) }
+        }
+        val result = ArrayList<Pair<Float, Float>>(maxCount)
+        val step = (n - 1).toDouble() / (maxCount - 1)
+        for (i in 0 until maxCount) {
+            val idx = min(n - 1, (i * step).toInt())
+            result.add(projection.project(lats[idx], lons[idx]))
+        }
+        return result
+    }
+
+    private fun buildElevationProfile(
+        points: List<TelemetryPoint>,
+        minEle: Double,
+        maxEle: Double,
+        sampleCount: Int
+    ): FloatArray {
+        val arr = FloatArray(sampleCount)
+        val span = (maxEle - minEle).coerceAtLeast(10.0)
+        val maxTime = points.last().timeSec.coerceAtLeast(1.0)
+        var cursor = 0
+        for (i in 0 until sampleCount) {
+            val t = (i.toDouble() / (sampleCount - 1)) * maxTime
+            while (cursor < points.lastIndex - 1 && points[cursor + 1].timeSec < t) {
+                cursor++
+            }
+            val ele = points[cursor].elevationM
+            arr[i] = ((ele - minEle) / span).toFloat().coerceIn(0f, 1f)
+        }
+        return arr
+    }
+
+    private fun looksLikeTcx(bytes: ByteArray): Boolean {
+        val preview = String(bytes, 0, min(bytes.size, 600), Charsets.UTF_8)
+        return preview.contains("TrainingCenterDatabase", ignoreCase = true)
+    }
+
+    private fun resolveFileName(context: Context, uri: Uri): String? {
+        context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0) return c.getString(idx)
+            }
+        }
+        return uri.lastPathSegment
+    }
+
+    internal fun haversineMeters(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLon = Math.toRadians(lon2 - lon1)
+        val a = sin(dLat / 2).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) * sin(dLon / 2).pow(2)
+        val c = 2 * atan2(sqrt(a), sqrt((1.0 - a).coerceAtLeast(0.0)))
+        return EARTH_RADIUS_M * c
+    }
+
+    private fun computeBearingDeg(lat1: Double, lon1: Double, lat2: Double, lon2: Double): Double {
+        val phi1 = Math.toRadians(lat1)
+        val phi2 = Math.toRadians(lat2)
+        val dLambda = Math.toRadians(lon2 - lon1)
+        val y = sin(dLambda) * cos(phi2)
+        val x = cos(phi1) * sin(phi2) - sin(phi1) * cos(phi2) * cos(dLambda)
+        return (Math.toDegrees(atan2(y, x)) + 360.0) % 360.0
+    }
+}

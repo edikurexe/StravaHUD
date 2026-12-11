@@ -1,0 +1,1049 @@
+package com.stravahud.app.hud
+
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.LinearGradient
+import android.graphics.Paint
+import android.graphics.Path
+import android.graphics.RectF
+import android.graphics.Shader
+import android.graphics.Typeface
+import com.stravahud.app.telemetry.TelemetryFrame
+import com.stravahud.app.telemetry.TelemetryTrack
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlin.math.cos
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.roundToInt
+import kotlin.math.sin
+
+/**
+ * High-performance Canvas HUD renderer shared between live Compose preview and
+ * hardware-accelerated Media3 Transformer CanvasOverlay export.
+ * Reuses Paint/Path/RectF objects to minimize allocations at 30/60fps.
+ */
+class HudRenderer {
+
+    private val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val cardBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE }
+    private val accentFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        strokeJoin = Paint.Join.ROUND
+    }
+    private val arcTrackPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val arcActivePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+    }
+    private val bigNumPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        textAlign = Paint.Align.CENTER
+    }
+    private val valuePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.WHITE
+        typeface = Typeface.create("sans-serif-condensed", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+    }
+    private val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.argb(190, 220, 228, 240)
+        typeface = Typeface.create("sans-serif", Typeface.BOLD)
+        textAlign = Paint.Align.LEFT
+    }
+    private val subtleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+
+    private val rectF = RectF()
+    private val pathA = Path()
+    private val pathB = Path()
+    private val clockFormat = SimpleDateFormat("HH:mm", Locale.US)
+
+    fun draw(
+        canvas: Canvas,
+        width: Int,
+        height: Int,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        isBlackBlendMode: Boolean = false
+    ) {
+        if (width <= 0 || height <= 0) return
+
+        val w = width.toFloat()
+        val h = height.toFloat()
+        val isPortrait = h > w * 1.05f
+        val u = (min(w, h) / 1000f) * config.scale.coerceIn(0.65f, 1.35f)
+
+        val effectiveOpacity = if (isBlackBlendMode) 0f else config.cardOpacity.coerceIn(0f, 0.92f)
+
+        when (config.preset) {
+            HudPreset.INSTA360_SPORT -> drawInsta360Sport(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.GOPRO_TELEMETRY -> drawGoProTelemetry(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.STRAVA_PRO -> drawStravaPro(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.REELS_VERTICAL -> drawReelsVertical(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
+            HudPreset.MINIMAL_CINEMA -> drawMinimalCinema(canvas, w, h, u, isPortrait, track, frame, config)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 1: INSTA360 SPORT (Arc Speedometer + Translucent Glass Pills + Map)
+    // -------------------------------------------------------------------------
+    private fun drawInsta360Sport(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 38f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+
+        // Top-Left: Compass + Clock + Activity Pill
+        if (config.showCompassClock) {
+            val pillW = 240f * u
+            val pillH = 54f * u
+            drawGlassCard(canvas, margin, margin, margin + pillW, margin + pillH, 27f * u, cardOpacity, u)
+            // Accent dot
+            accentFillPaint.color = config.accent.colorInt
+            canvas.drawCircle(margin + 24f * u, margin + pillH * 0.5f, 7f * u, accentFillPaint)
+
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 24f * u
+            valuePaint.color = Color.WHITE
+            val compassStr = "${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°"
+            val clockStr = formatClock(frame.epochMs)
+            canvas.drawText("$compassStr   •   $clockStr", margin + 44f * u, margin + pillH * 0.66f, valuePaint)
+        }
+
+        // Top-Right: GPS Mini-Map
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 215f else 220f) * u
+            val mapLeft = w - margin - mapSize
+            val mapTop = margin
+            drawMiniMapCard(canvas, mapLeft, mapTop, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
+        }
+
+        // Bottom-Left: Dynamic Arc Speedometer
+        val gaugeSize = (if (isPortrait) 235f else 255f) * u
+        val gaugeLeft = margin
+        val gaugeTop = bottomY - gaugeSize
+        if (config.showSpeedometer) {
+            drawInstaArcSpeedometer(canvas, gaugeLeft, gaugeTop, gaugeSize, frame, config, cardOpacity, u)
+        }
+
+        // Bottom-Right / Center: Stats & Elevation Stack
+        val statsLeft = if (config.showSpeedometer && !isPortrait) gaugeLeft + gaugeSize + 24f * u else if (config.showSpeedometer) gaugeLeft + gaugeSize + 18f * u else margin
+        val statsRight = w - margin
+        val statsWidth = (statsRight - statsLeft).coerceAtLeast(220f * u)
+
+        var currentBottom = bottomY
+
+        // Trip Stats Capsule
+        if (config.showTripStats) {
+            val stripH = (if (isPortrait) 108f else 112f) * u
+            val top = currentBottom - stripH
+            drawGlassCard(canvas, statsLeft, top, statsRight, currentBottom, 22f * u, cardOpacity, u)
+
+            // Accent left vertical bar
+            accentFillPaint.color = config.accent.colorInt
+            rectF.set(statsLeft + 10f * u, top + 16f * u, statsLeft + 17f * u, currentBottom - 16f * u)
+            canvas.drawRoundRect(rectF, 4f * u, 4f * u, accentFillPaint)
+
+            val cols = if (isPortrait) 2 else 4
+            val items = listOf(
+                Pair("DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}"),
+                Pair("ELEV", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}"),
+                Pair("GRADE", formatGrade(frame.gradePercent)),
+                Pair("TIME", formatElapsed(frame.timeSec))
+            )
+
+            val innerLeft = statsLeft + 28f * u
+            val innerW = (statsRight - innerLeft - 14f * u).coerceAtLeast(100f * u)
+            if (cols == 4) {
+                val colW = innerW / 4f
+                for (i in items.indices) {
+                    val cx = innerLeft + i * colW
+                    val isGrade = i == 2
+                    val valColor = if (isGrade) gradeColor(frame.gradePercent) else Color.WHITE
+                    drawStatCell(canvas, cx, top + 34f * u, items[i].first, items[i].second, 18f * u, 30f * u, valColor, u)
+                }
+            } else {
+                val colW = innerW / 2f
+                drawStatCell(canvas, innerLeft, top + 24f * u, items[0].first, items[0].second, 15f * u, 26f * u, Color.WHITE, u)
+                drawStatCell(canvas, innerLeft + colW, top + 24f * u, items[2].first, items[2].second, 15f * u, 26f * u, gradeColor(frame.gradePercent), u)
+                drawStatCell(canvas, innerLeft, top + 72f * u, items[1].first, items[1].second, 15f * u, 24f * u, Color.WHITE, u)
+                drawStatCell(canvas, innerLeft + colW, top + 72f * u, items[3].first, items[3].second, 15f * u, 24f * u, Color.WHITE, u)
+            }
+
+            currentBottom = top - 14f * u
+        }
+
+        // Elevation Profile Graph
+        if (config.showElevationGraph) {
+            val graphH = (if (isPortrait) 82f else 90f) * u
+            val top = currentBottom - graphH
+            drawElevationGraphCard(canvas, statsLeft, top, statsWidth, graphH, track, frame, config, cardOpacity, u, showCard = true)
+            currentBottom = top - 14f * u
+        }
+
+        // Biometrics Pill (HR / Power / Cadence)
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            val bioH = 56f * u
+            val bioTop = currentBottom - bioH
+            drawBiometricsRow(canvas, statsLeft, bioTop, statsWidth, bioH, frame, cardOpacity, u, showCard = true)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 2: GOPRO QUIK TELEMETRY (Radial Tick Dial + Shadow Vector HUD)
+    // -------------------------------------------------------------------------
+    private fun drawGoProTelemetry(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 42f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+
+        // Top-Left: Crisp GoPro Time & Heading Stamp
+        if (config.showCompassClock) {
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 26f * u
+            valuePaint.color = Color.WHITE
+            val text = "${formatElapsed(frame.timeSec)}   |   ${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°   |   ${formatClock(frame.epochMs)}"
+            canvas.drawText(text, margin, margin + 28f * u, valuePaint)
+            clearDropShadow(valuePaint)
+        }
+
+        // Top-Right: Floating Vector GPS Path (classic GoPro transparent style)
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = 225f * u
+            drawMiniMapCard(
+                canvas, w - margin - mapSize, margin, mapSize, mapSize,
+                track, frame, config, cardOpacity * 0.45f, u, showCard = false
+            )
+        }
+
+        // Bottom-Left: Full Radial GoPro Dial Gauge
+        val dialSize = (if (isPortrait) 250f else 285f) * u
+        if (config.showSpeedometer) {
+            drawGoProRadialDial(canvas, margin, bottomY - dialSize, dialSize, frame, config, u)
+        }
+
+        // Bottom-Right: Clean GoPro Uppercase Telemetry Stack (no heavy box, crisp drop shadow)
+        val rightX = w - margin
+        var bioY = bottomY - 12f * u
+
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            val parts = buildList {
+                frame.heartRateBpm?.let { add("♥ $it BPM") }
+                frame.powerWatts?.let { add("⚡ ${it}W") }
+                frame.cadenceRpm?.let { add("⟳ $it RPM") }
+            }.joinToString("   ")
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.RIGHT
+            valuePaint.textSize = 28f * u
+            valuePaint.color = Color.WHITE
+            canvas.drawText(parts, rightX, bioY, valuePaint)
+            clearDropShadow(valuePaint)
+            bioY -= 44f * u
+        }
+
+        if (config.showTripStats) {
+            setDropShadow(valuePaint, u)
+            setDropShadow(labelPaint, u)
+            val cols = listOf(
+                Triple("DISTANCE", formatDistance(frame, config.unit), config.unit.shortDist),
+                Triple("ALTITUDE", formatElev(frame.elevationM, config.unit), config.unit.shortElev),
+                Triple("SLOPE", formatGrade(frame.gradePercent), "")
+            )
+            var cursorX = rightX
+            val spacing = (if (isPortrait) 138f else 165f) * u
+            for (i in cols.indices.reversed()) {
+                val (lbl, mainVal, unitStr) = cols[i]
+                labelPaint.textAlign = Paint.Align.RIGHT
+                labelPaint.textSize = 18f * u
+                labelPaint.color = Color.argb(215, 220, 230, 242)
+                canvas.drawText(lbl, cursorX, bioY - 40f * u, labelPaint)
+
+                valuePaint.textAlign = Paint.Align.RIGHT
+                valuePaint.textSize = 38f * u
+                valuePaint.color = if (i == 2) gradeColor(frame.gradePercent) else Color.WHITE
+                canvas.drawText("$mainVal $unitStr".trim(), cursorX, bioY, valuePaint)
+                cursorX -= spacing
+            }
+            clearDropShadow(valuePaint)
+            clearDropShadow(labelPaint)
+            bioY -= 72f * u
+        }
+
+        // Elevation Ribbon above right telemetry or center
+        if (config.showElevationGraph) {
+            val graphW = if (isPortrait) (w - margin * 2f - (if (config.showSpeedometer) dialSize + 20f * u else 0f)).coerceAtLeast(220f * u) else 440f * u
+            val graphH = 82f * u
+            val graphLeft = rightX - graphW
+            val graphTop = bioY - graphH
+            drawElevationGraphCard(canvas, graphLeft, graphTop, graphW, graphH, track, frame, config, cardOpacity * 0.4f, u, showCard = false)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 3: STRAVA PRO (Signature Strava Orange Bar + Bold Athletic Layout)
+    // -------------------------------------------------------------------------
+    private fun drawStravaPro(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 38f * u
+        val bottomY = h - (if (isPortrait) h * 0.08f else margin)
+        val accent = config.accent.colorInt
+
+        // Top-Left: Strava Activity Badge
+        if (config.showCompassClock) {
+            val badgeH = 54f * u
+            val badgeW = 310f * u
+            drawGlassCard(canvas, margin, margin, margin + badgeW, margin + badgeH, 12f * u, cardOpacity, u)
+            accentFillPaint.color = accent
+            canvas.drawRect(margin, margin, margin + 10f * u, margin + badgeH, accentFillPaint)
+
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 23f * u
+            valuePaint.color = Color.WHITE
+            val title = track.name.take(20)
+            canvas.drawText(title, margin + 24f * u, margin + 35f * u, valuePaint)
+        }
+
+        // Top-Right: Strava Route Map Card
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = 215f * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
+        }
+
+        // Bottom Full-Width Athletic Telemetry Bar
+        val barH = (if (isPortrait) 215f else 178f) * u
+        val barTop = bottomY - barH
+        drawGlassCard(canvas, margin, barTop, w - margin, bottomY, 20f * u, cardOpacity, u)
+
+        // Signature top accent progress line across the card!
+        accentFillPaint.color = Color.argb(70, 255, 255, 255)
+        canvas.drawRect(margin + 20f * u, barTop, w - margin - 20f * u, barTop + 5f * u, accentFillPaint)
+        accentFillPaint.color = accent
+        val progW = (w - margin * 2f - 40f * u) * frame.progress.coerceIn(0f, 1f)
+        canvas.drawRect(margin + 20f * u, barTop, margin + 20f * u + progW, barTop + 5f * u, accentFillPaint)
+
+        var cursorX = margin + 26f * u
+
+        // Big Bold Speed Block
+        if (config.showSpeedometer) {
+            val speedStr = formatPrimarySpeed(frame, config.unit)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = (if (isPortrait) 86f else 98f) * u
+            valuePaint.color = Color.WHITE
+            canvas.drawText(speedStr, cursorX, barTop + (if (isPortrait) 104f else 112f) * u, valuePaint)
+
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 22f * u
+            labelPaint.color = accent
+            canvas.drawText(config.unit.shortSpeed, cursorX + 4f * u, barTop + (if (isPortrait) 136f else 146f) * u, labelPaint)
+
+            // Avg speed subtitle
+            labelPaint.textSize = 17f * u
+            labelPaint.color = Color.argb(185, 220, 228, 240)
+            canvas.drawText("AVG ${formatAvgSpeed(frame, config.unit)}", cursorX + 4f * u, barTop + (if (isPortrait) 164f else 166f) * u, labelPaint)
+
+            cursorX += (if (isPortrait) 210f else 245f) * u
+        }
+
+        // Divider
+        strokePaint.color = Color.argb(55, 255, 255, 255)
+        strokePaint.strokeWidth = 2f * u
+        canvas.drawLine(cursorX - 12f * u, barTop + 26f * u, cursorX - 12f * u, bottomY - 22f * u, strokePaint)
+
+        // Middle: Key Stats Grid
+        val rightEdge = w - margin - 22f * u
+        val graphW = if (config.showElevationGraph && !isPortrait) 340f * u else 0f
+        val statsRight = (rightEdge - graphW - (if (graphW > 0f) 20f * u else 0f)).coerceAtLeast(cursorX + 180f * u)
+
+        if (config.showTripStats) {
+            val areaW = statsRight - cursorX
+            val colW = areaW / 2f
+            drawStatCell(canvas, cursorX, barTop + 34f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 17f * u, 32f * u, Color.WHITE, u)
+            drawStatCell(canvas, cursorX + colW, barTop + 34f * u, "ELEV GAIN", "+${formatElev(frame.elevationGainM, config.unit)} ${config.unit.shortElev}", 17f * u, 32f * u, Color.WHITE, u)
+            drawStatCell(canvas, cursorX, barTop + 106f * u, "GRADE", formatGrade(frame.gradePercent), 17f * u, 30f * u, gradeColor(frame.gradePercent), u)
+            drawStatCell(canvas, cursorX + colW, barTop + 106f * u, "TIME", formatElapsed(frame.timeSec), 17f * u, 30f * u, Color.WHITE, u)
+        }
+
+        // Biometrics row at bottom of card or above card
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            val bioH = 48f * u
+            drawBiometricsRow(canvas, margin, barTop - bioH - 12f * u, (if (isPortrait) w - margin * 2f else 440f * u), bioH, frame, cardOpacity, u, showCard = true)
+        }
+
+        // Elevation Graph on right side (landscape) or above biometrics (portrait)
+        if (config.showElevationGraph) {
+            if (!isPortrait && graphW > 0f) {
+                drawElevationGraphCard(
+                    canvas, rightEdge - graphW, barTop + 20f * u, graphW, barH - 36f * u,
+                    track, frame, config, 0f, u, showCard = false
+                )
+            } else {
+                val elevY = barTop - 134f * u
+                drawElevationGraphCard(
+                    canvas, margin, elevY, w - margin * 2f, 64f * u,
+                    track, frame, config, cardOpacity, u, showCard = true
+                )
+            }
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 4: REELS / TIKTOK VERTICAL 9:16 (Respects Social UI Safe Zones)
+    // -------------------------------------------------------------------------
+    private fun drawReelsVertical(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 40f * u
+        val topSafeY = if (isPortrait) h * 0.10f else margin
+        val bottomSafeY = if (isPortrait) h * 0.80f else h - margin
+
+        // Top-Left: Mini Map
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = 195f * u
+            drawMiniMapCard(canvas, margin, topSafeY, mapSize, mapSize, track, frame, config, cardOpacity, u, showCard = true)
+        }
+
+        // Top-Right: Compact Speed + Grade Pill
+        if (config.showCompassClock) {
+            val pillW = 220f * u
+            val pillH = 74f * u
+            val left = w - margin - pillW
+            drawGlassCard(canvas, left, topSafeY, w - margin, topSafeY + pillH, 20f * u, cardOpacity, u)
+            drawStatCell(canvas, left + 20f * u, topSafeY + 22f * u, "ELEVATION", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 15f * u, 28f * u, Color.WHITE, u)
+            valuePaint.textAlign = Paint.Align.RIGHT
+            valuePaint.textSize = 26f * u
+            valuePaint.color = gradeColor(frame.gradePercent)
+            canvas.drawText(formatGrade(frame.gradePercent), w - margin - 18f * u, topSafeY + 50f * u, valuePaint)
+        }
+
+        // Lower-Third Floating Dashboard (clear of TikTok/Reels caption & right-side icons!)
+        val dashRight = if (isPortrait) w - margin - 30f * u else w - margin
+        val dashH = 225f * u
+        val dashTop = bottomSafeY - dashH
+        drawGlassCard(canvas, margin, dashTop, dashRight, bottomSafeY, 26f * u, cardOpacity, u)
+
+        var contentLeft = margin + 20f * u
+
+        if (config.showSpeedometer) {
+            val arcSize = 185f * u
+            drawInstaArcSpeedometer(canvas, contentLeft, dashTop + 20f * u, arcSize, frame, config, 0f, u)
+            contentLeft += arcSize + 18f * u
+        }
+
+        val rightBoxW = (dashRight - contentLeft - 20f * u).coerceAtLeast(160f * u)
+
+        if (config.showTripStats) {
+            val halfW = rightBoxW / 2f
+            drawStatCell(canvas, contentLeft, dashTop + 34f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 15f * u, 28f * u, Color.WHITE, u)
+            drawStatCell(canvas, contentLeft + halfW, dashTop + 34f * u, "TIME", formatElapsed(frame.timeSec), 15f * u, 28f * u, Color.WHITE, u)
+        }
+
+        if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
+            drawBiometricsRow(canvas, contentLeft, dashTop + 92f * u, rightBoxW, 44f * u, frame, 0f, u, showCard = false)
+        }
+
+        if (config.showElevationGraph) {
+            drawElevationGraphCard(
+                canvas, contentLeft, dashTop + 144f * u, rightBoxW, 64f * u,
+                track, frame, config, 0f, u, showCard = false
+            )
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 5: MINIMAL CINEMA (Clean Editorial Typography, Zero Heavy Boxes)
+    // -------------------------------------------------------------------------
+    private fun drawMinimalCinema(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig
+    ) {
+        val margin = 44f * u
+        val bottomY = h - (if (isPortrait) h * 0.09f else margin)
+
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = 185f * u
+            drawMiniMapCard(canvas, w - margin - mapSize, margin, mapSize, mapSize, track, frame, config, 0f, u, showCard = false)
+        }
+
+        if (config.showSpeedometer) {
+            setDropShadow(valuePaint, u)
+            setDropShadow(labelPaint, u)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 112f * u
+            valuePaint.color = Color.WHITE
+            val spdText = formatPrimarySpeed(frame, config.unit)
+            canvas.drawText(spdText, margin, bottomY - 58f * u, valuePaint)
+
+            val spdWidth = valuePaint.measureText(spdText)
+            labelPaint.textAlign = Paint.Align.LEFT
+            labelPaint.textSize = 24f * u
+            labelPaint.color = config.accent.colorInt
+            canvas.drawText(config.unit.shortSpeed, margin + spdWidth + 12f * u, bottomY - 64f * u, labelPaint)
+            clearDropShadow(valuePaint)
+            clearDropShadow(labelPaint)
+        }
+
+        if (config.showElevationGraph) {
+            val graphW = if (isPortrait) (w - margin * 2f) * 0.45f else 320f * u
+            drawElevationGraphCard(canvas, w - margin - graphW, bottomY - 135f * u, graphW, 64f * u, track, frame, config, 0f, u, showCard = false)
+        }
+
+        // Single clean bottom telemetry ticker line
+        if (config.showTripStats || config.showBiometrics) {
+            val tickerParts = mutableListOf<String>()
+            if (config.showTripStats) {
+                tickerParts.add("${formatDistance(frame, config.unit)} ${config.unit.shortDist}")
+                tickerParts.add("${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}")
+                tickerParts.add(formatGrade(frame.gradePercent))
+                tickerParts.add(formatElapsed(frame.timeSec))
+            }
+            if (config.showBiometrics) {
+                frame.heartRateBpm?.let { tickerParts.add("♥ $it") }
+                frame.powerWatts?.let { tickerParts.add("${it}W") }
+                frame.cadenceRpm?.let { tickerParts.add("${it}RPM") }
+            }
+
+            // Hairline accent bar
+            accentFillPaint.color = config.accent.colorInt
+            canvas.drawRect(margin, bottomY - 38f * u, margin + 44f * u, bottomY - 34f * u, accentFillPaint)
+
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 24f * u
+            valuePaint.color = Color.argb(235, 245, 248, 255)
+            canvas.drawText(tickerParts.joinToString("   •   "), margin, bottomY - 6f * u, valuePaint)
+            clearDropShadow(valuePaint)
+        }
+    }
+
+    // =========================================================================
+    // REUSABLE HUD WIDGET RENDERERS
+    // =========================================================================
+
+    private fun drawInstaArcSpeedometer(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        size: Float,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float
+    ) {
+        val cx = left + size * 0.5f
+        val cy = top + size * 0.5f
+        val radius = size * 0.41f
+
+        if (cardOpacity > 0.01f) {
+            cardFillPaint.color = Color.argb((cardOpacity * 255).toInt(), 10, 14, 22)
+            canvas.drawCircle(cx, cy, size * 0.49f, cardFillPaint)
+            cardBorderPaint.color = Color.argb(45, 255, 255, 255)
+            cardBorderPaint.strokeWidth = 2f * u
+            canvas.drawCircle(cx, cy, size * 0.49f, cardBorderPaint)
+        }
+
+        val startAngle = 140f
+        val totalSweep = 260f
+        rectF.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+        // Track background arc
+        arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+        arcTrackPaint.strokeWidth = 14f * u
+        canvas.drawArc(rectF, startAngle, totalSweep, false, arcTrackPaint)
+
+        // Active sweep arc
+        val speedFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
+        val activeSweep = totalSweep * speedFrac
+        if (activeSweep > 1f) {
+            arcActivePaint.color = config.accent.colorInt
+            arcActivePaint.strokeWidth = 14f * u
+            canvas.drawArc(rectF, startAngle, activeSweep, false, arcActivePaint)
+
+            // Glowing tip indicator dot
+            val tipRad = Math.toRadians((startAngle + activeSweep).toDouble())
+            val tx = cx + (radius * cos(tipRad)).toFloat()
+            val ty = cy + (radius * sin(tipRad)).toFloat()
+            accentFillPaint.color = Color.argb(95, Color.red(config.accent.colorInt), Color.green(config.accent.colorInt), Color.blue(config.accent.colorInt))
+            canvas.drawCircle(tx, ty, 13f * u, accentFillPaint)
+            accentFillPaint.color = Color.WHITE
+            canvas.drawCircle(tx, ty, 6f * u, accentFillPaint)
+        }
+
+        // Center big speed value
+        setDropShadow(bigNumPaint, u)
+        bigNumPaint.textAlign = Paint.Align.CENTER
+        bigNumPaint.color = Color.WHITE
+        bigNumPaint.textSize = size * 0.30f
+        val spdText = formatPrimarySpeed(frame, config.unit)
+        canvas.drawText(spdText, cx, cy + size * 0.08f, bigNumPaint)
+        clearDropShadow(bigNumPaint)
+
+        // Unit label
+        labelPaint.textAlign = Paint.Align.CENTER
+        labelPaint.textSize = size * 0.095f
+        labelPaint.color = config.accent.colorInt
+        canvas.drawText(config.unit.shortSpeed, cx, cy + size * 0.24f, labelPaint)
+
+        // Bottom Avg speed mini tag
+        labelPaint.textSize = size * 0.075f
+        labelPaint.color = Color.argb(190, 215, 224, 238)
+        canvas.drawText("AVG ${formatAvgSpeed(frame, config.unit)}", cx, cy + size * 0.38f, labelPaint)
+    }
+
+    private fun drawGoProRadialDial(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        size: Float,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        u: Float
+    ) {
+        val cx = left + size * 0.5f
+        val cy = top + size * 0.5f
+        val outerR = size * 0.45f
+        val innerR = size * 0.37f
+        val startAngle = 135f
+        val totalSweep = 270f
+        val speedFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
+
+        // Subtle dark circular vignette for readability on bright snow/sky
+        subtleFillPaint.color = Color.argb(95, 6, 10, 18)
+        canvas.drawCircle(cx, cy, size * 0.48f, subtleFillPaint)
+
+        // Tick marks (24 minor + 6 major ticks)
+        val tickCount = 24
+        for (i in 0..tickCount) {
+            val frac = i.toFloat() / tickCount
+            val angleDeg = startAngle + totalSweep * frac
+            val rad = Math.toRadians(angleDeg.toDouble())
+            val isMajor = i % 4 == 0
+            val r0 = if (isMajor) innerR - 6f * u else innerR + 2f * u
+            val r1 = outerR
+            val isLit = frac <= speedFrac + 0.005f
+            strokePaint.color = if (isLit) config.accent.colorInt else Color.argb(120, 255, 255, 255)
+            strokePaint.strokeWidth = (if (isMajor) 4.5f else 2.2f) * u
+            canvas.drawLine(
+                cx + (r0 * cos(rad)).toFloat(),
+                cy + (r0 * sin(rad)).toFloat(),
+                cx + (r1 * cos(rad)).toFloat(),
+                cy + (r1 * sin(rad)).toFloat(),
+                strokePaint
+            )
+        }
+
+        // Sweep needle
+        val needleRad = Math.toRadians((startAngle + totalSweep * speedFrac).toDouble())
+        strokePaint.color = config.accent.colorInt
+        strokePaint.strokeWidth = 5.5f * u
+        canvas.drawLine(
+            cx + (size * 0.16f * cos(needleRad)).toFloat(),
+            cy + (size * 0.16f * sin(needleRad)).toFloat(),
+            cx + ((outerR - 4f * u) * cos(needleRad)).toFloat(),
+            cy + ((outerR - 4f * u) * sin(needleRad)).toFloat(),
+            strokePaint
+        )
+
+        // Center digital readout
+        setDropShadow(bigNumPaint, u)
+        bigNumPaint.textAlign = Paint.Align.CENTER
+        bigNumPaint.color = Color.WHITE
+        bigNumPaint.textSize = size * 0.27f
+        canvas.drawText(formatPrimarySpeed(frame, config.unit), cx, cy + size * 0.09f, bigNumPaint)
+        clearDropShadow(bigNumPaint)
+
+        labelPaint.textAlign = Paint.Align.CENTER
+        labelPaint.textSize = size * 0.088f
+        labelPaint.color = Color.argb(215, 235, 240, 250)
+        canvas.drawText(config.unit.shortSpeed, cx, cy + size * 0.25f, labelPaint)
+    }
+
+    private fun drawMiniMapCard(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, 22f * u, cardOpacity, u)
+        }
+
+        val pts = track.mapPoints
+        if (pts.size < 2) return
+
+        val pad = 20f * u
+        val drawW = (width - pad * 2f).coerceAtLeast(10f)
+        val drawH = (height - pad * 2f).coerceAtLeast(10f)
+
+        // Full route track path
+        pathA.reset()
+        for (i in pts.indices) {
+            val px = left + pad + pts[i].first * drawW
+            val py = top + pad + pts[i].second * drawH
+            if (i == 0) pathA.moveTo(px, py) else pathA.lineTo(px, py)
+        }
+
+        // Dark outline under route for crisp contrast on bright footage
+        strokePaint.color = Color.argb(150, 0, 0, 0)
+        strokePaint.strokeWidth = 8.5f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Remaining route line
+        strokePaint.color = Color.argb(135, 255, 255, 255)
+        strokePaint.strokeWidth = 4.2f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Completed route trail in accent color
+        val completedIdx = ((pts.size - 1) * frame.progress).toInt().coerceIn(0, pts.lastIndex)
+        if (completedIdx >= 1) {
+            pathB.reset()
+            for (i in 0..completedIdx) {
+                val px = left + pad + pts[i].first * drawW
+                val py = top + pad + pts[i].second * drawH
+                if (i == 0) pathB.moveTo(px, py) else pathB.lineTo(px, py)
+            }
+            val dotX = left + pad + frame.mapNormX * drawW
+            val dotY = top + pad + frame.mapNormY * drawH
+            pathB.lineTo(dotX, dotY)
+
+            strokePaint.color = config.accent.colorInt
+            strokePaint.strokeWidth = 5.2f * u
+            canvas.drawPath(pathB, strokePaint)
+        }
+
+        // Current position glowing halo + solid dot
+        val curX = left + pad + frame.mapNormX * drawW
+        val curY = top + pad + frame.mapNormY * drawH
+        val ac = config.accent.colorInt
+        accentFillPaint.color = Color.argb(90, Color.red(ac), Color.green(ac), Color.blue(ac))
+        canvas.drawCircle(curX, curY, 14f * u, accentFillPaint)
+        accentFillPaint.color = ac
+        canvas.drawCircle(curX, curY, 8f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(curX, curY, 4.2f * u, accentFillPaint)
+
+        // Small "N" north indicator in top-right corner of map
+        labelPaint.textAlign = Paint.Align.RIGHT
+        labelPaint.textSize = 15f * u
+        labelPaint.color = Color.argb(180, 255, 255, 255)
+        canvas.drawText("N ▲", left + width - 12f * u, top + 20f * u, labelPaint)
+    }
+
+    private fun drawElevationGraphCard(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, 18f * u, cardOpacity, u)
+        }
+
+        val profile = track.elevationProfile
+        if (profile.size < 2) return
+
+        val padX = 14f * u
+        val padTop = 22f * u
+        val padBottom = 10f * u
+        val gLeft = left + padX
+        val gTop = top + padTop
+        val gW = (width - padX * 2f).coerceAtLeast(20f)
+        val gH = (height - padTop - padBottom).coerceAtLeast(14f)
+        val gBottom = gTop + gH
+
+        // Top mini header: ELEVATION + current altitude & grade
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = 14f * u
+        labelPaint.color = Color.argb(185, 220, 228, 240)
+        canvas.drawText("ELEVATION PROFILE", gLeft, top + 16f * u, labelPaint)
+
+        valuePaint.textAlign = Paint.Align.RIGHT
+        valuePaint.textSize = 16f * u
+        valuePaint.color = gradeColor(frame.gradePercent)
+        canvas.drawText(
+            "${formatElev(frame.elevationM, config.unit)}${config.unit.shortElev.lowercase()}  (${formatGrade(frame.gradePercent)})",
+            left + width - padX,
+            top + 16f * u,
+            valuePaint
+        )
+
+        // Build terrain curve path + filled polygon
+        pathA.reset()
+        pathB.reset()
+        for (i in profile.indices) {
+            val frac = i.toFloat() / (profile.size - 1)
+            val px = gLeft + frac * gW
+            val py = gBottom - profile[i] * gH
+            if (i == 0) {
+                pathA.moveTo(px, py)
+                pathB.moveTo(px, gBottom)
+                pathB.lineTo(px, py)
+            } else {
+                pathA.lineTo(px, py)
+                pathB.lineTo(px, py)
+            }
+        }
+        pathB.lineTo(gLeft + gW, gBottom)
+        pathB.close()
+
+        val ac = config.accent.colorInt
+        subtleFillPaint.shader = LinearGradient(
+            0f, gTop, 0f, gBottom,
+            Color.argb(110, Color.red(ac), Color.green(ac), Color.blue(ac)),
+            Color.argb(15, Color.red(ac), Color.green(ac), Color.blue(ac)),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawPath(pathB, subtleFillPaint)
+        subtleFillPaint.shader = null
+
+        strokePaint.color = Color.argb(220, 255, 255, 255)
+        strokePaint.strokeWidth = 2.6f * u
+        canvas.drawPath(pathA, strokePaint)
+
+        // Current progress marker vertical line + glowing dot
+        val prog = frame.progress.coerceIn(0f, 1f)
+        val markerX = gLeft + prog * gW
+        val idxF = prog * (profile.size - 1)
+        val idx0 = idxF.toInt().coerceIn(0, profile.lastIndex)
+        val idx1 = min(profile.lastIndex, idx0 + 1)
+        val fracIdx = idxF - idx0
+        val elevNorm = profile[idx0] + (profile[idx1] - profile[idx0]) * fracIdx
+        val markerY = gBottom - elevNorm * gH
+
+        strokePaint.color = Color.argb(160, Color.red(ac), Color.green(ac), Color.blue(ac))
+        strokePaint.strokeWidth = 2f * u
+        canvas.drawLine(markerX, gTop, markerX, gBottom, strokePaint)
+
+        accentFillPaint.color = ac
+        canvas.drawCircle(markerX, markerY, 6.5f * u, accentFillPaint)
+        accentFillPaint.color = Color.WHITE
+        canvas.drawCircle(markerX, markerY, 3.2f * u, accentFillPaint)
+    }
+
+    private fun drawBiometricsRow(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        width: Float,
+        height: Float,
+        frame: TelemetryFrame,
+        cardOpacity: Float,
+        u: Float,
+        showCard: Boolean
+    ) {
+        if (showCard && cardOpacity > 0.01f) {
+            drawGlassCard(canvas, left, top, left + width, top + height, height * 0.45f, cardOpacity, u)
+        }
+
+        val items = mutableListOf<Triple<String, String, Int>>()
+        frame.heartRateBpm?.let { items.add(Triple("♥", "$it BPM", Color.parseColor("#FF453A"))) }
+        frame.powerWatts?.let { items.add(Triple("⚡", "${it}W", Color.parseColor("#FFD60A"))) }
+        frame.cadenceRpm?.let { items.add(Triple("⟳", "$it RPM", Color.parseColor("#32D74B"))) }
+
+        if (items.isEmpty()) return
+
+        val slotW = width / items.size
+        val centerY = top + height * 0.65f
+        valuePaint.textAlign = Paint.Align.CENTER
+        valuePaint.textSize = (height * 0.44f).coerceIn(18f * u, 28f * u)
+
+        for (i in items.indices) {
+            val (icon, text, iconColor) = items[i]
+            val cx = left + slotW * (i + 0.5f)
+            val fullText = "$icon $text"
+            val iconW = valuePaint.measureText("$icon ")
+            val totalW = valuePaint.measureText(fullText)
+            val startX = cx - totalW * 0.5f
+
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.color = iconColor
+            canvas.drawText(icon, startX, centerY, valuePaint)
+            valuePaint.color = Color.WHITE
+            canvas.drawText(text, startX + iconW, centerY, valuePaint)
+        }
+    }
+
+    private fun drawStatCell(
+        canvas: Canvas,
+        x: Float,
+        y: Float,
+        label: String,
+        value: String,
+        labelSize: Float,
+        valueSize: Float,
+        valueColor: Int,
+        u: Float
+    ) {
+        labelPaint.textAlign = Paint.Align.LEFT
+        labelPaint.textSize = labelSize
+        labelPaint.color = Color.argb(180, 210, 220, 236)
+        canvas.drawText(label, x, y, labelPaint)
+
+        valuePaint.textAlign = Paint.Align.LEFT
+        valuePaint.textSize = valueSize
+        valuePaint.color = valueColor
+        canvas.drawText(value, x, y + valueSize + 4f * u, valuePaint)
+    }
+
+    private fun drawGlassCard(
+        canvas: Canvas,
+        left: Float,
+        top: Float,
+        right: Float,
+        bottom: Float,
+        radius: Float,
+        opacity: Float,
+        u: Float
+    ) {
+        if (opacity <= 0.01f) return
+        rectF.set(left, top, right, bottom)
+        cardFillPaint.color = Color.argb((opacity * 255).toInt().coerceIn(0, 255), 10, 14, 22)
+        canvas.drawRoundRect(rectF, radius, radius, cardFillPaint)
+
+        cardBorderPaint.color = Color.argb(45, 255, 255, 255)
+        cardBorderPaint.strokeWidth = 1.8f * u
+        canvas.drawRoundRect(rectF, radius, radius, cardBorderPaint)
+    }
+
+    private fun setDropShadow(paint: Paint, u: Float) {
+        paint.setShadowLayer(6f * u, 0f, 2f * u, Color.argb(200, 0, 0, 0))
+    }
+
+    private fun clearDropShadow(paint: Paint) {
+        paint.clearShadowLayer()
+    }
+
+    // =========================================================================
+    // FORMATTING HELPERS
+    // =========================================================================
+
+    private fun formatPrimarySpeed(frame: TelemetryFrame, unit: SpeedUnit): String {
+        return when (unit) {
+            SpeedUnit.METRIC_KMH -> String.format(Locale.US, "%.1f", frame.speedKmh)
+            SpeedUnit.IMPERIAL_MPH -> String.format(Locale.US, "%.1f", frame.speedMph)
+            SpeedUnit.PACE_MIN_KM -> formatPace(frame.paceSecPerKm)
+        }
+    }
+
+    private fun formatAvgSpeed(frame: TelemetryFrame, unit: SpeedUnit): String {
+        return when (unit) {
+            SpeedUnit.METRIC_KMH -> String.format(Locale.US, "%.1f", frame.avgSpeedKmh)
+            SpeedUnit.IMPERIAL_MPH -> String.format(Locale.US, "%.1f", frame.avgSpeedMph)
+            SpeedUnit.PACE_MIN_KM -> formatPace(if (frame.avgSpeedMps > 0.3) 1000.0 / frame.avgSpeedMps else null)
+        }
+    }
+
+    private fun formatPace(secPerKm: Double?): String {
+        if (secPerKm == null || secPerKm > 3600.0) return "--:--"
+        val total = secPerKm.roundToInt()
+        val m = total / 60
+        val s = total % 60
+        return String.format(Locale.US, "%d:%02d", m, s)
+    }
+
+    private fun formatDistance(frame: TelemetryFrame, unit: SpeedUnit): String {
+        val d = if (unit == SpeedUnit.IMPERIAL_MPH) frame.distanceMiles else frame.distanceKm
+        return String.format(Locale.US, "%.2f", d)
+    }
+
+    private fun formatElev(elevM: Double, unit: SpeedUnit): String {
+        val v = if (unit == SpeedUnit.IMPERIAL_MPH) elevM * 3.28084 else elevM
+        return String.format(Locale.US, "%d", v.roundToInt())
+    }
+
+    private fun formatGrade(gradePct: Double): String {
+        val rounded = (gradePct * 10.0).roundToInt() / 10.0
+        val sign = if (rounded > 0.05) "+" else ""
+        return String.format(Locale.US, "%s%.1f%%", sign, rounded)
+    }
+
+    private fun gradeColor(gradePct: Double): Int = when {
+        gradePct >= 8.0 -> Color.parseColor("#FF453A")   // Steep climb red
+        gradePct >= 4.0 -> Color.parseColor("#FF9F0A")   // Climb orange
+        gradePct <= -4.0 -> Color.parseColor("#30D158")  // Fast descent green
+        else -> Color.WHITE
+    }
+
+    private fun formatElapsed(sec: Double): String {
+        val total = max(0, sec.toInt())
+        val h = total / 3600
+        val m = (total % 3600) / 60
+        val s = total % 60
+        return if (h > 0) {
+            String.format(Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(Locale.US, "%02d:%02d", m, s)
+        }
+    }
+
+    private fun formatClock(epochMs: Long): String {
+        return if (epochMs > 1_000_000_000_000L) clockFormat.format(Date(epochMs)) else "--:--"
+    }
+
+    private fun cardinalFromDeg(deg: Double): String {
+        val dirs = arrayOf("N", "NE", "E", "SE", "S", "SW", "W", "NW")
+        val idx = (((deg % 360.0) + 360.0) % 360.0 / 45.0).roundToInt() % 8
+        return dirs[idx]
+    }
+}

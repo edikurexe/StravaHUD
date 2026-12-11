@@ -1,0 +1,88 @@
+package com.stravahud.app.telemetry
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class TelemetryParserTest {
+
+    @Test
+    fun demoTrackInterpolatesSmoothly() {
+        val track = DemoTrackGenerator.createSampleRide()
+        assertEquals(181, track.points.size)
+        assertTrue(track.totalDistanceM > 1000.0)
+        assertTrue(track.hasGps)
+        assertTrue(track.hasHeartRate)
+        assertTrue(track.hasPower)
+        assertTrue(track.hasCadence)
+
+        val mid = track.sampleAt(90.5)
+        assertEquals(90.5, mid.timeSec, 1e-4)
+        assertTrue(mid.speedKmh > 10.0)
+        assertTrue(mid.progress in 0.49f..0.51f)
+    }
+
+    @Test
+    fun fitParserDecodesMinimalRecordMessage() {
+        // Construct a valid minimal FIT file with 1 definition + 2 record messages (msg #20)
+        val data = ArrayList<Byte>()
+        // Definition msg local 0: global msg 20 (Record), little endian, 3 fields:
+        // field 253 (timestamp, 4B), field 6 (speed, 2B), field 3 (hr, 1B)
+        data.add(0x40.toByte()) // def header, local 0
+        data.add(0x00)          // reserved
+        data.add(0x00)          // little endian
+        data.add(20)            // global msg low
+        data.add(0)             // global msg high
+        data.add(3)             // 3 fields
+        // Field 253: 4 bytes uint32
+        data.add(253.toByte()); data.add(4); data.add(0x86.toByte())
+        // Field 6: 2 bytes uint16 (speed mm/s)
+        data.add(6); data.add(2); data.add(0x84.toByte())
+        // Field 3: 1 byte uint8 (hr)
+        data.add(3); data.add(1); data.add(0x02)
+
+        fun addRecord(ts: Int, speedMmPerSec: Int, hr: Int) {
+            data.add(0x00) // data msg local 0
+            data.add((ts and 0xFF).toByte())
+            data.add(((ts ushr 8) and 0xFF).toByte())
+            data.add(((ts ushr 16) and 0xFF).toByte())
+            data.add(((ts ushr 24) and 0xFF).toByte())
+            data.add((speedMmPerSec and 0xFF).toByte())
+            data.add(((speedMmPerSec ushr 8) and 0xFF).toByte())
+            data.add(hr.toByte())
+        }
+
+        addRecord(1_000_000_000, 10_000, 150) // 10 m/s = 36 km/h, 150 bpm
+        addRecord(1_000_000_005, 12_000, 156) // 12 m/s = 43.2 km/h, 156 bpm
+
+        val dataSize = data.size
+        val full = ByteArray(14 + dataSize + 2)
+        full[0] = 14 // header size
+        full[1] = 0x20 // protocol version
+        full[2] = 0x08; full[3] = 0x08 // profile version
+        full[4] = (dataSize and 0xFF).toByte()
+        full[5] = ((dataSize ushr 8) and 0xFF).toByte()
+        full[6] = ((dataSize ushr 16) and 0xFF).toByte()
+        full[7] = ((dataSize ushr 24) and 0xFF).toByte()
+        full[8] = '.'.code.toByte()
+        full[9] = 'F'.code.toByte()
+        full[10] = 'I'.code.toByte()
+        full[11] = 'T'.code.toByte()
+        for (i in data.indices) full[14 + i] = data[i]
+
+        assertTrue(FitParser.isFitHeader(full))
+        val parsed = FitParser.parse(full)
+        assertEquals(2, parsed.points.size)
+        assertEquals(10.0, parsed.points[0].speedMps ?: 0.0, 1e-3)
+        assertEquals(150, parsed.points[0].heartRateBpm)
+        assertEquals(12.0, parsed.points[1].speedMps ?: 0.0, 1e-3)
+        assertEquals(156, parsed.points[1].heartRateBpm)
+    }
+
+    @Test
+    fun haversineComputesReasonableDistance() {
+        // ~111.195m per 0.001 deg latitude
+        val d = TelemetryProcessor.haversineMeters(-6.800, 107.600, -6.801, 107.600)
+        assertEquals(111.2, d, 1.0)
+    }
+}

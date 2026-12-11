@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Speedometer Outer Arc -->
+    <path
+        android:pathData="M30,72 A30,30 0 1,1 78,72"
+        android:strokeWidth="6"
+        android:strokeColor="#2A3548"
+        android:strokeLineCap="round" />
+    <!-- Active Orange Arc -->
+    <path
+        android:pathData="M30,72 A30,30 0 1,1 73,37"
+        android:strokeWidth="6"
+        android:strokeColor="#FC4C02"
+        android:strokeLineCap="round" />
+    <!-- Speed Needle -->
+    <path
+        android:pathData="M54,58 L71,41"
+        android:strokeWidth="4.5"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round" />
+    <!-- Center Pivot -->
+    <path
+        android:fillColor="#FC4C02"
+        android:pathData="M54,53 A5,5 0 1,1 53.99,53 Z" />
+    <!-- Route Pulse Line -->
+    <path
+        android:pathData="M33,77 L44,77 L49,70 L55,81 L61,73 L66,77 L75,77"
+        android:strokeWidth="3.2"
+        android:strokeColor="#00E5FF"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round" />
+</vector>

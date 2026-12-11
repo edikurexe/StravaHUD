@@ -1,0 +1,60 @@
+package com.stravahud.app.hud
+
+import android.graphics.Color
+
+enum class HudPreset(val title: String, val subtitle: String) {
+    INSTA360_SPORT("Insta360 Sport", "Arc speedometer + glass telemetry & GPS map"),
+    GOPRO_TELEMETRY("GoPro Quik", "Radial dial gauge + vector GPS & terrain"),
+    STRAVA_PRO("Strava Pro", "Bold Strava stats + elevation graph & route"),
+    REELS_VERTICAL("Reels / TikTok", "Safe-zone layout khusus video vertikal 9:16"),
+    MINIMAL_CINEMA("Minimal Cinema", "Tipografi bersih transparan tanpa kotak berat")
+}
+
+enum class SpeedUnit(val label: String, val shortSpeed: String, val shortDist: String, val shortElev: String) {
+    METRIC_KMH("km/h (Cycling)", "KM/H", "KM", "M"),
+    PACE_MIN_KM("min/km (Run)", "MIN/KM", "KM", "M"),
+    IMPERIAL_MPH("mph (Imperial)", "MPH", "MI", "FT")
+}
+
+enum class AccentPalette(val label: String, val colorInt: Int) {
+    STRAVA_ORANGE("Strava Orange", Color.parseColor("#FC4C02")),
+    INSTA_CYAN("Insta Cyan", Color.parseColor("#00E5FF")),
+    GOPRO_BLUE("GoPro Blue", Color.parseColor("#2979FF")),
+    RACING_RED("Racing Red", Color.parseColor("#FF2D55")),
+    NEON_AMBER("Solar Amber", Color.parseColor("#FFB300")),
+    PURE_WHITE("Pure White", Color.parseColor("#FFFFFF"))
+}
+
+enum class OverlayBackgroundMode(val label: String, val hint: String, val bgColorInt: Int) {
+    GREEN_SCREEN("Green Screen", "Chroma Key di CapCut / VN", Color.parseColor("#00FF00")),
+    BLACK_SCREEN("Hitam (Blend/Screen)", "Blend -> Filter/Screen di CapCut (paling mulus!)", Color.parseColor("#000000")),
+    BLUE_SCREEN("Blue Screen", "Alternatif Chroma Key", Color.parseColor("#0000FF"))
+}
+
+enum class ExportResolution(val label: String, val width: Int, val height: Int) {
+    PORTRAIT_1080("9:16 Full HD (1080×1920)", 1080, 1920),
+    LANDSCAPE_1080("16:9 Full HD (1920×1080)", 1920, 1080),
+    SQUARE_1080("1:1 Square (1080×1080)", 1080, 1080),
+    PORTRAIT_720("9:16 Fast HD (720×1280)", 720, 1280),
+    LANDSCAPE_720("16:9 Fast HD (1280×720)", 1280, 720)
+}
+
+enum class AppMode(val title: String) {
+    VIDEO_OVERLAY("Gabung Video"),
+    STANDALONE_OVERLAY("Overlay Polos")
+}
+
+data class HudConfig(
+    val preset: HudPreset = HudPreset.INSTA360_SPORT,
+    val unit: SpeedUnit = SpeedUnit.METRIC_KMH,
+    val accent: AccentPalette = AccentPalette.STRAVA_ORANGE,
+    val showSpeedometer: Boolean = true,
+    val showMiniMap: Boolean = true,
+    val showElevationGraph: Boolean = true,
+    val showBiometrics: Boolean = true,
+    val showTripStats: Boolean = true,
+    val showCompassClock: Boolean = true,
+    val scale: Float = 1.0f,
+    val cardOpacity: Float = 0.62f,
+    val maxGaugeSpeedKmh: Float = 60f
+)

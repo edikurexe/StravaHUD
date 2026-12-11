@@ -1,0 +1,342 @@
+package com.stravahud.app.video
+
+import android.content.ContentValues
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.PorterDuff
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.os.Handler
+import android.os.Looper
+import android.provider.MediaStore
+import androidx.annotation.OptIn
+import androidx.core.content.FileProvider
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.effect.CanvasOverlay
+import androidx.media3.effect.OverlayEffect
+import androidx.media3.transformer.Composition
+import androidx.media3.transformer.EditedMediaItem
+import androidx.media3.transformer.EditedMediaItemSequence
+import androidx.media3.transformer.Effects
+import androidx.media3.transformer.ExportException
+import androidx.media3.transformer.ExportResult
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableList
+import com.stravahud.app.hud.ExportResolution
+import com.stravahud.app.hud.HudConfig
+import com.stravahud.app.hud.HudRenderer
+import com.stravahud.app.hud.OverlayBackgroundMode
+import com.stravahud.app.telemetry.TelemetryTrack
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class ExportCompletedInfo(
+    val galleryUri: Uri,
+    val fileName: String,
+    val fileSizeBytes: Long
+)
+
+@OptIn(UnstableApi::class)
+class VideoExporter(private val context: Context) {
+
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var activeTransformer: Transformer? = null
+    private var progressRunnable: Runnable? = null
+
+    fun exportVideoWithHud(
+        videoUri: Uri,
+        track: TelemetryTrack,
+        hudConfig: HudConfig,
+        syncOffsetSec: Double,
+        onProgress: (Int) -> Unit,
+        onCompleted: (ExportCompletedInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val renderer = HudRenderer()
+        val overlay = object : CanvasOverlay(/* useInputFrameDimensions = */ true) {
+            override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                val timeSec = (presentationTimeUs / 1_000_000.0) + syncOffsetSec
+                val frame = track.sampleAt(timeSec)
+                renderer.draw(
+                    canvas = canvas,
+                    width = canvas.width,
+                    height = canvas.height,
+                    track = track,
+                    frame = frame,
+                    config = hudConfig,
+                    isBlackBlendMode = false
+                )
+            }
+        }
+
+        val effects = Effects(emptyList(), listOf(OverlayEffect(ImmutableList.of(overlay))))
+        val mediaItem = MediaItem.fromUri(videoUri)
+        val editedItem = EditedMediaItem.Builder(mediaItem)
+            .setEffects(effects)
+            .build()
+
+        val sequence = EditedMediaItemSequence.Builder(editedItem).build()
+        val composition = Composition.Builder(sequence)
+            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+            .build()
+
+        startTransformation(
+            composition = composition,
+            prefix = "StravaHUD_Video",
+            tempFilesToClean = emptyList(),
+            onProgress = onProgress,
+            onCompleted = onCompleted,
+            onError = onError
+        )
+    }
+
+    fun exportStandaloneOverlay(
+        track: TelemetryTrack,
+        hudConfig: HudConfig,
+        startSec: Double,
+        durationSec: Double,
+        resolution: ExportResolution,
+        fps: Int,
+        bgMode: OverlayBackgroundMode,
+        onProgress: (Int) -> Unit,
+        onCompleted: (ExportCompletedInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        val bgFile = try {
+            createSolidBackgroundPng(resolution.width, resolution.height, bgMode.bgColorInt)
+        } catch (e: Exception) {
+            onError("Gagal membuat canvas background: ${e.message}")
+            return
+        }
+
+        val renderer = HudRenderer()
+        val isBlackBlend = bgMode == OverlayBackgroundMode.BLACK_SCREEN
+        val overlay = object : CanvasOverlay(/* useInputFrameDimensions = */ true) {
+            override fun onDraw(canvas: Canvas, presentationTimeUs: Long) {
+                canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+                val timeSec = startSec + (presentationTimeUs / 1_000_000.0)
+                val frame = track.sampleAt(timeSec)
+                renderer.draw(
+                    canvas = canvas,
+                    width = canvas.width,
+                    height = canvas.height,
+                    track = track,
+                    frame = frame,
+                    config = hudConfig,
+                    isBlackBlendMode = isBlackBlend
+                )
+            }
+        }
+
+        val durationMs = (durationSec.coerceAtLeast(1.0) * 1000.0).toLong()
+        val effects = Effects(emptyList(), listOf(OverlayEffect(ImmutableList.of(overlay))))
+        val mediaItem = MediaItem.Builder()
+            .setUri(Uri.fromFile(bgFile))
+            .setImageDurationMs(durationMs)
+            .build()
+
+        val editedItem = EditedMediaItem.Builder(mediaItem)
+            .setFrameRate(fps.coerceIn(24, 60))
+            .setRemoveAudio(true)
+            .setEffects(effects)
+            .build()
+
+        val sequence = EditedMediaItemSequence.Builder(editedItem).build()
+        val composition = Composition.Builder(sequence).build()
+
+        startTransformation(
+            composition = composition,
+            prefix = "StravaHUD_Overlay",
+            tempFilesToClean = listOf(bgFile),
+            onProgress = onProgress,
+            onCompleted = onCompleted,
+            onError = onError
+        )
+    }
+
+    fun cancel() {
+        mainHandler.post {
+            stopProgressPolling()
+            try {
+                activeTransformer?.cancel()
+            } catch (_: Exception) {
+            }
+            activeTransformer = null
+        }
+    }
+
+    private fun startTransformation(
+        composition: Composition,
+        prefix: String,
+        tempFilesToClean: List<File>,
+        onProgress: (Int) -> Unit,
+        onCompleted: (ExportCompletedInfo) -> Unit,
+        onError: (String) -> Unit
+    ) {
+        mainHandler.post {
+            cancelInternal()
+
+            val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
+            val timestamp = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+            val finalFileName = "${prefix}_${timestamp}.mp4"
+            val tempOutput = File(exportDir, finalFileName)
+            if (tempOutput.exists()) tempOutput.delete()
+
+            val transformer = Transformer.Builder(context)
+                .setVideoMimeType(MimeTypes.VIDEO_H264)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        stopProgressPolling()
+                        activeTransformer = null
+                        tempFilesToClean.forEach { it.delete() }
+
+                        Thread {
+                            val result = try {
+                                val sizeBytes = tempOutput.length()
+                                val savedUri = saveVideoToGallery(tempOutput, finalFileName)
+                                tempOutput.delete()
+                                ExportCompletedInfo(
+                                    galleryUri = savedUri,
+                                    fileName = finalFileName,
+                                    fileSizeBytes = sizeBytes
+                                )
+                            } catch (_: Exception) {
+                                val fallbackUri = FileProvider.getUriForFile(
+                                    context,
+                                    "${context.packageName}.fileprovider",
+                                    tempOutput
+                                )
+                                ExportCompletedInfo(
+                                    galleryUri = fallbackUri,
+                                    fileName = finalFileName,
+                                    fileSizeBytes = tempOutput.length()
+                                )
+                            }
+                            mainHandler.post {
+                                onProgress(100)
+                                onCompleted(result)
+                            }
+                        }.start()
+                    }
+
+                    override fun onError(
+                        composition: Composition,
+                        exportResult: ExportResult,
+                        exportException: ExportException
+                    ) {
+                        stopProgressPolling()
+                        activeTransformer = null
+                        tempFilesToClean.forEach { it.delete() }
+                        tempOutput.delete()
+                        onError("Render gagal: ${exportException.message ?: exportException.errorCodeName}")
+                    }
+                })
+                .build()
+
+            activeTransformer = transformer
+            onProgress(0)
+
+            try {
+                transformer.start(composition, tempOutput.absolutePath)
+                startProgressPolling(transformer, onProgress)
+            } catch (e: Exception) {
+                activeTransformer = null
+                tempFilesToClean.forEach { it.delete() }
+                onError("Gagal memulai encoder: ${e.message}")
+            }
+        }
+    }
+
+    private fun cancelInternal() {
+        stopProgressPolling()
+        try {
+            activeTransformer?.cancel()
+        } catch (_: Exception) {
+        }
+        activeTransformer = null
+    }
+
+    private fun startProgressPolling(transformer: Transformer, onProgress: (Int) -> Unit) {
+        val holder = ProgressHolder()
+        val runnable = object : Runnable {
+            override fun run() {
+                if (activeTransformer !== transformer) return
+                val state = transformer.getProgress(holder)
+                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    onProgress(holder.progress.coerceIn(0, 99))
+                }
+                mainHandler.postDelayed(this, 180L)
+            }
+        }
+        progressRunnable = runnable
+        mainHandler.postDelayed(runnable, 180L)
+    }
+
+    private fun stopProgressPolling() {
+        progressRunnable?.let { mainHandler.removeCallbacks(it) }
+        progressRunnable = null
+    }
+
+    private fun createSolidBackgroundPng(width: Int, height: Int, colorInt: Int): File {
+        val bgFile = File(context.cacheDir, "hud_bg_${width}x${height}_${colorInt}.png")
+        val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+        bmp.eraseColor(colorInt)
+        FileOutputStream(bgFile).use { out ->
+            bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
+        }
+        bmp.recycle()
+        return bgFile
+    }
+
+    private fun saveVideoToGallery(sourceFile: File, displayName: String): Uri {
+        val resolver = context.contentResolver
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/StravaHUD")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("MediaStore insert gagal")
+
+            resolver.openOutputStream(uri)?.use { out ->
+                FileInputStream(sourceFile).use { input ->
+                    input.copyTo(out)
+                }
+            } ?: throw IllegalStateException("OutputStream MediaStore null")
+
+            values.clear()
+            values.put(MediaStore.Video.Media.IS_PENDING, 0)
+            resolver.update(uri, values, null, null)
+            return uri
+        } else {
+            @Suppress("DEPRECATION")
+            val moviesDir = File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                "StravaHUD"
+            ).apply { mkdirs() }
+            val destFile = File(moviesDir, displayName)
+            sourceFile.copyTo(destFile, overwrite = true)
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.TITLE, displayName)
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.DATA, destFile.absolutePath)
+            }
+            return resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", destFile)
+        }
+    }
+}

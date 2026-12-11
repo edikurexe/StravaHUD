@@ -1,0 +1,771 @@
+package com.stravahud.app.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FileUpload
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.VideoFile
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.stravahud.app.hud.AccentPalette
+import com.stravahud.app.hud.AppMode
+import com.stravahud.app.hud.ExportResolution
+import com.stravahud.app.hud.HudPreset
+import com.stravahud.app.hud.OverlayBackgroundMode
+import com.stravahud.app.hud.SpeedUnit
+import com.stravahud.app.ui.theme.BgCard
+import com.stravahud.app.ui.theme.BgCardBorder
+import com.stravahud.app.ui.theme.BgSurface
+import com.stravahud.app.ui.theme.InstaCyan
+import com.stravahud.app.ui.theme.StravaOrange
+import com.stravahud.app.ui.theme.TextPrimary
+import com.stravahud.app.ui.theme.TextSecondary
+import java.util.Locale
+import kotlin.math.roundToInt
+
+// =============================================================================
+// TAB 1: MEDIA, GPX/FIT/TCX IMPORT & TELEMETRY SYNC
+// =============================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun MediaSyncTab(
+    state: StudioUiState,
+    vm: MainViewModel,
+    onImportTelemetry: () -> Unit,
+    onPickVideo: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // Mode Switcher
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(BgCard)
+                .border(1.dp, BgCardBorder, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            AppMode.entries.forEach { mode ->
+                val selected = state.appMode == mode
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) StravaOrange else Color.Transparent)
+                        .clickable { vm.setAppMode(mode) }
+                        .padding(vertical = 10.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = mode.title,
+                        color = if (selected) Color.White else TextSecondary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        // Strava Telemetry File Card
+        SectionCard(title = "1. Data Strava (GPX / FIT / TCX)") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Button(
+                    onClick = onImportTelemetry,
+                    modifier = Modifier.weight(1f),
+                    colors = ButtonDefaults.buttonColors(containerColor = StravaOrange),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.FileUpload, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Import GPX/FIT", fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
+                }
+
+                OutlinedButton(
+                    onClick = { vm.loadDemoTrack() },
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Text("Demo", color = InstaCyan, fontSize = 13.sp)
+                }
+            }
+
+            Spacer(Modifier.height(10.dp))
+
+            val t = state.track
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(BgSurface)
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(StravaOrange.copy(alpha = 0.2f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(t.sourceFormat, color = StravaOrange, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = t.name,
+                        color = TextPrimary,
+                        fontWeight = FontWeight.SemiBold,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                val summary = String.format(
+                    Locale.US,
+                    "%.2f km  •  Max %.1f km/h  •  +%dm elev  •  %s",
+                    t.totalDistanceM / 1000.0,
+                    t.maxSpeedMps * 3.6,
+                    t.totalElevationGainM.roundToInt(),
+                    formatDurationLabel(t.durationSec)
+                )
+                Text(summary, color = TextSecondary, fontSize = 12.sp)
+
+                val sensors = buildList {
+                    if (t.hasGps) add("GPS")
+                    if (t.hasHeartRate) add("HR")
+                    if (t.hasPower) add("Power")
+                    if (t.hasCadence) add("Cadence")
+                }.joinToString(" · ")
+                if (sensors.isNotEmpty()) {
+                    Text("Sensor terdeteksi: $sensors", color = InstaCyan, fontSize = 11.sp)
+                }
+            }
+        }
+
+        if (state.appMode == AppMode.VIDEO_OVERLAY) {
+            // Video Picker & Sync Card
+            SectionCard(title = "2. Video & Sinkronisasi Waktu") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = onPickVideo,
+                        modifier = Modifier.weight(1f),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF23304A)),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.VideoFile, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = if (state.videoMetadata == null) "Pilih Video dari Galeri" else "Ganti Video",
+                            fontSize = 13.sp
+                        )
+                    }
+                    if (state.videoMetadata != null) {
+                        IconButton(onClick = { vm.clearVideo() }) {
+                            Icon(Icons.Default.DeleteOutline, contentDescription = "Hapus video", tint = TextSecondary)
+                        }
+                    }
+                }
+
+                state.videoMetadata?.let { meta ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "${meta.displayName}  (${meta.width}×${meta.height}, ${formatDurationLabel(meta.durationMs / 1000.0)})",
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Sync Offset Telemetri", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text(
+                        text = String.format(Locale.US, "%+.1f dtk", state.syncOffsetSec),
+                        color = InstaCyan,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                state.syncStatusHint?.let { hint ->
+                    Text(hint, color = TextSecondary, fontSize = 11.sp)
+                }
+
+                val maxOffset = state.track.durationSec.coerceAtLeast(10.0).toFloat()
+                Slider(
+                    value = state.syncOffsetSec.toFloat().coerceIn(-60f, maxOffset),
+                    onValueChange = { vm.setSyncOffset(it.toDouble()) },
+                    valueRange = -30f..maxOffset,
+                    colors = SliderDefaults.colors(thumbColor = InstaCyan, activeTrackColor = InstaCyan)
+                )
+
+                // Precision fine-tune buttons
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    val nudges = listOf(-10.0 to "-10s", -1.0 to "-1s", -0.2 to "-0.2s", 0.2 to "+0.2s", 1.0 to "+1s", 10.0 to "+10s")
+                    nudges.forEach { (delta, lbl) ->
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(BgSurface)
+                                .border(1.dp, BgCardBorder, RoundedCornerShape(8.dp))
+                                .clickable { vm.nudgeSync(delta) }
+                                .padding(vertical = 7.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(lbl, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        }
+                    }
+                }
+            }
+        } else {
+            // Standalone Overlay (CapCut / VN) Configuration
+            SectionCard(title = "2. Background Overlay (CapCut / VN)") {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OverlayBackgroundMode.entries.forEach { bgMode ->
+                        val selected = state.overlayBgMode == bgMode
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(if (selected) StravaOrange.copy(alpha = 0.16f) else BgSurface)
+                                .border(
+                                    1.dp,
+                                    if (selected) StravaOrange else BgCardBorder,
+                                    RoundedCornerShape(10.dp)
+                                )
+                                .clickable { vm.setOverlayBgMode(bgMode) }
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(bgMode.bgColorInt))
+                                    .border(1.dp, Color.White.copy(alpha = 0.5f), CircleShape)
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(bgMode.label, color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                                Text(bgMode.hint, color = TextSecondary, fontSize = 11.sp)
+                            }
+                            if (selected) {
+                                Icon(Icons.Default.Check, contentDescription = null, tint = StravaOrange, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+
+            SectionCard(title = "3. Rasio, FPS & Durasi Klip") {
+                Text("Resolusi & Rasio", color = TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    ExportResolution.entries.forEach { res ->
+                        FilterChip(
+                            selected = state.exportResolution == res,
+                            onClick = { vm.setExportResolution(res) },
+                            label = { Text(res.label, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StravaOrange,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Frame Rate", color = TextSecondary, fontSize = 12.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf(30, 60).forEach { fps ->
+                            FilterChip(
+                                selected = state.exportFps == fps,
+                                onClick = { vm.setExportFps(fps) },
+                                label = { Text("$fps FPS", fontSize = 12.sp) },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = InstaCyan,
+                                    selectedLabelColor = Color(0xFF06151A)
+                                )
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text("Mulai dari titik rute", color = TextSecondary, fontSize = 12.sp)
+                    Text(formatDurationLabel(state.standaloneStartSec), color = InstaCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
+                val maxStart = (state.track.durationSec - 3.0).coerceAtLeast(1.0).toFloat()
+                Slider(
+                    value = state.standaloneStartSec.toFloat().coerceIn(0f, maxStart),
+                    onValueChange = { vm.setStandaloneStart(it.toDouble()) },
+                    valueRange = 0f..maxStart,
+                    colors = SliderDefaults.colors(thumbColor = InstaCyan, activeTrackColor = InstaCyan)
+                )
+
+                Text("Durasi Export: ${formatDurationLabel(state.activeClipDurationSec)}", color = TextSecondary, fontSize = 12.sp)
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val presets = listOf(15.0 to "15 dtk", 30.0 to "30 dtk", 60.0 to "1 mnt", state.track.durationSec to "Full")
+                    presets.forEach { (dur, lbl) ->
+                        val isSel = kotlin.math.abs(state.standaloneDurationSec - dur) < 1.0
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { vm.setStandaloneDuration(dur) },
+                            label = { Text(lbl, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StravaOrange,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// TAB 2: HUD STYLE PRESETS, ACCENT COLOR & UNITS
+// =============================================================================
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun StylePresetTab(
+    state: StudioUiState,
+    vm: MainViewModel
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard(title = "Preset Gaya HUD (Insta360 / GoPro / Strava)") {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                HudPreset.entries.forEach { preset ->
+                    val selected = state.hudConfig.preset == preset
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (selected) StravaOrange.copy(alpha = 0.18f) else BgSurface)
+                            .border(
+                                1.dp,
+                                if (selected) StravaOrange else BgCardBorder,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable { vm.setPreset(preset) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = preset.title,
+                                color = if (selected) Color.White else TextPrimary,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 14.sp
+                            )
+                            Text(
+                                text = preset.subtitle,
+                                color = TextSecondary,
+                                fontSize = 11.sp
+                            )
+                        }
+                        if (selected) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = StravaOrange)
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionCard(title = "Warna Aksen HUD") {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                AccentPalette.entries.forEach { pal ->
+                    val selected = state.hudConfig.accent == pal
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable { vm.setAccent(pal) }
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(38.dp)
+                                .clip(CircleShape)
+                                .background(Color(pal.colorInt))
+                                .border(
+                                    width = if (selected) 3.dp else 1.dp,
+                                    color = if (selected) Color.White else BgCardBorder,
+                                    shape = CircleShape
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (selected) {
+                                Icon(
+                                    Icons.Default.Check,
+                                    contentDescription = null,
+                                    tint = if (pal == AccentPalette.PURE_WHITE) Color.Black else Color.White,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        SectionCard(title = "Satuan Kecepatan & Jarak") {
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                SpeedUnit.entries.forEach { unit ->
+                    FilterChip(
+                        selected = state.hudConfig.unit == unit,
+                        onClick = { vm.setUnit(unit) },
+                        label = { Text(unit.label, fontSize = 12.sp) },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = StravaOrange,
+                            selectedLabelColor = Color.White
+                        )
+                    )
+                }
+            }
+        }
+    }
+}
+
+// =============================================================================
+// TAB 3: WIDGET TOGGLES & TUNING SLIDERS
+// =============================================================================
+@Composable
+fun WidgetsTuningTab(
+    state: StudioUiState,
+    vm: MainViewModel
+) {
+    val cfg = state.hudConfig
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard(title = "Elemen Widget Statistik") {
+            WidgetSwitchRow("Speedometer (Gauge & Angka)", cfg.showSpeedometer) {
+                vm.updateHudConfig { c -> c.copy(showSpeedometer = it) }
+            }
+            WidgetSwitchRow("Mini-Map Rute GPS + Titik Bergerak", cfg.showMiniMap) {
+                vm.updateHudConfig { c -> c.copy(showMiniMap = it) }
+            }
+            WidgetSwitchRow("Grafik Elevasi & Tanjakan (%)", cfg.showElevationGraph) {
+                vm.updateHudConfig { c -> c.copy(showElevationGraph = it) }
+            }
+            WidgetSwitchRow("Sensor Biometrik (HR / Power / Cadence)", cfg.showBiometrics) {
+                vm.updateHudConfig { c -> c.copy(showBiometrics = it) }
+            }
+            WidgetSwitchRow("Statistik Perjalanan (Jarak, Elev, Waktu)", cfg.showTripStats) {
+                vm.updateHudConfig { c -> c.copy(showTripStats = it) }
+            }
+            WidgetSwitchRow("Kompas & Jam / Badge Aktivitas", cfg.showCompassClock) {
+                vm.updateHudConfig { c -> c.copy(showCompassClock = it) }
+            }
+        }
+
+        SectionCard(title = "Ukuran & Tampilan") {
+            SliderControlRow(
+                label = "Ukuran HUD",
+                valueLabel = "${(cfg.scale * 100).roundToInt()}%",
+                value = cfg.scale,
+                range = 0.70f..1.30f,
+                onValueChange = { vm.updateHudConfig { c -> c.copy(scale = it) } }
+            )
+            SliderControlRow(
+                label = "Opasitas Latar Kartu",
+                valueLabel = "${(cfg.cardOpacity * 100).roundToInt()}%",
+                value = cfg.cardOpacity,
+                range = 0f..0.90f,
+                onValueChange = { vm.updateHudConfig { c -> c.copy(cardOpacity = it) } }
+            )
+            SliderControlRow(
+                label = "Batas Max Dial Speedometer",
+                valueLabel = "${cfg.maxGaugeSpeedKmh.roundToInt()} km/h",
+                value = cfg.maxGaugeSpeedKmh,
+                range = 25f..100f,
+                onValueChange = { vm.updateHudConfig { c -> c.copy(maxGaugeSpeedKmh = it) } }
+            )
+        }
+    }
+}
+
+// =============================================================================
+// TAB 4: EXPORT SUMMARY & RENDER CTA
+// =============================================================================
+@Composable
+fun ExportTab(
+    state: StudioUiState,
+    vm: MainViewModel
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .verticalScroll(rememberScrollState())
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        SectionCard(title = "Ringkasan Render") {
+            SummaryRow("Mode Output", state.appMode.title)
+            SummaryRow("Gaya HUD", state.hudConfig.preset.title)
+            SummaryRow("Sumber Data", "${state.track.sourceFormat} — ${state.track.name}")
+            if (state.appMode == AppMode.VIDEO_OVERLAY) {
+                SummaryRow(
+                    "Video Input",
+                    state.videoMetadata?.let { "${it.displayName} (${it.width}×${it.height})" } ?: "Belum dipilih!"
+                )
+                SummaryRow("Sync Offset", String.format(Locale.US, "%+.1f detik", state.syncOffsetSec))
+            } else {
+                SummaryRow("Resolusi", "${state.exportResolution.label} @ ${state.exportFps}fps")
+                SummaryRow("Background", state.overlayBgMode.label)
+                SummaryRow("Durasi Klip", formatDurationLabel(state.activeClipDurationSec))
+            }
+            SummaryRow("Lokasi Simpan", "Galeri -> Movies/StravaHUD/")
+        }
+
+        if (state.appMode == AppMode.STANDALONE_OVERLAY) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(InstaCyan.copy(alpha = 0.12f))
+                    .border(1.dp, InstaCyan.copy(alpha = 0.4f), RoundedCornerShape(12.dp))
+                    .padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.Top
+            ) {
+                Icon(Icons.Default.Info, contentDescription = null, tint = InstaCyan, modifier = Modifier.size(18.dp))
+                Text(
+                    text = if (state.overlayBgMode == OverlayBackgroundMode.BLACK_SCREEN) {
+                        "Tips CapCut / VN: Tambahkan video overlay ini sebagai Overlay, lalu pilih Campuran (Blend) -> Filter / Screen. Background hitam akan hilang 100% mulus!"
+                    } else {
+                        "Tips CapCut / VN: Tambahkan video ini sebagai Overlay, lalu pilih Memotong (Cutout) -> Kunci Kroma (Chroma Key) dan arahkan picker ke warna background."
+                    },
+                    color = TextPrimary,
+                    fontSize = 12.sp,
+                    lineHeight = 17.sp
+                )
+            }
+        }
+
+        Button(
+            onClick = { vm.startExport() },
+            enabled = state.exportState !is ExportState.Exporting,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(54.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = StravaOrange),
+            shape = RoundedCornerShape(14.dp)
+        ) {
+            Icon(Icons.Default.Download, contentDescription = null)
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = if (state.appMode == AppMode.VIDEO_OVERLAY) {
+                    "Render Video + HUD ke Galeri"
+                } else {
+                    "Render Overlay Polos (MP4) ke Galeri"
+                },
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+        }
+    }
+}
+
+// =============================================================================
+// SMALL REUSABLE UI HELPERS
+// =============================================================================
+@Composable
+private fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(BgCard)
+            .border(1.dp, BgCardBorder, RoundedCornerShape(14.dp))
+            .padding(12.dp)
+    ) {
+        Text(
+            text = title,
+            color = TextPrimary,
+            fontWeight = FontWeight.Bold,
+            fontSize = 13.sp,
+            modifier = Modifier.padding(bottom = 10.dp)
+        )
+        content()
+    }
+}
+
+@Composable
+private fun WidgetSwitchRow(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = TextPrimary, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = StravaOrange
+            )
+        )
+    }
+}
+
+@Composable
+private fun SliderControlRow(
+    label: String,
+    valueLabel: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(label, color = TextSecondary, fontSize = 12.sp)
+            Text(valueLabel, color = InstaCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range,
+            colors = SliderDefaults.colors(thumbColor = StravaOrange, activeTrackColor = StravaOrange)
+        )
+    }
+}
+
+@Composable
+private fun SummaryRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, color = TextSecondary, fontSize = 12.sp)
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = value,
+            color = TextPrimary,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+internal fun formatDurationLabel(sec: Double): String {
+    val total = sec.roundToInt().coerceAtLeast(0)
+    val h = total / 3600
+    val m = (total % 3600) / 60
+    val s = total % 60
+    return if (h > 0) {
+        String.format(Locale.US, "%dj %02dm %02ds", h, m, s)
+    } else {
+        String.format(Locale.US, "%02d:%02d", m, s)
+    }
+}

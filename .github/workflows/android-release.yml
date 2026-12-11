@@ -1,0 +1,88 @@
+name: Build & Release StravaHUD APK
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-release:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.11.1'
+
+      - name: Run Unit Tests
+        run: gradle testDebugUnitTest --stacktrace
+
+      - name: Prepare Release Keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$KEYSTORE_BASE64" ]; then
+            echo "$KEYSTORE_BASE64" | base64 --decode > "${{ runner.temp }}/release.jks"
+            echo "KEYSTORE_FILE=${{ runner.temp }}/release.jks" >> "$GITHUB_ENV"
+          fi
+
+      - name: Build Signed Release R8 APKs
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          VERSION_CODE=$((1000 + ${{ github.run_number }}))
+          VERSION_NAME="1.0.${{ github.run_number }}"
+          echo "VERSION_NAME=$VERSION_NAME" >> "$GITHUB_ENV"
+          gradle assembleRelease \
+            -Pstravahud.versionCode=$VERSION_CODE \
+            -Pstravahud.versionName=$VERSION_NAME \
+            --stacktrace
+
+      - name: Collect Signed APKs
+        run: |
+          mkdir -p release-apks
+          for apk in app/build/outputs/apk/release/*.apk; do
+            case "$apk" in
+              *unsigned*) continue ;;
+            esac
+            base=$(basename "$apk")
+            cp "$apk" "release-apks/StravaHUD-${VERSION_NAME}-${base}"
+          done
+          ls -lh release-apks/
+
+      - name: Upload Release APKs Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: StravaHUD-release-apks
+          path: release-apks/*.apk
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ env.VERSION_NAME }}
+          name: StravaHUD v${{ env.VERSION_NAME }}
+          body: |
+            ### StravaHUD v${{ env.VERSION_NAME }}
+            Aplikasi Android overlay statistik telemetri Strava (GPX / FIT / TCX) ala Insta360 & GoPro.
+
+            **Pilih APK sesuai perangkat:**
+            - `arm64-v8a`: HP Android 64-bit modern (paling ringan)
+            - `armeabi-v7a`: HP Android 32-bit / low-end
+            - `universal`: Kompatibel untuk semua perangkat
+          files: release-apks/*.apk
