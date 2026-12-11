@@ -55,9 +55,9 @@ class VideoExporter(private val context: Context) {
     private var progressRunnable: Runnable? = null
 
     /**
-     * Double-buffered dynamic BitmapOverlay: alternates between two pre-allocated Bitmaps so
-     * Media3's BitmapOverlay always detects a new reference and re-uploads the HUD texture on
-     * every frame without per-frame Bitmap allocations.
+     * Thread-safe double-buffered BitmapOverlay: caches the current frame's presentationTimeUs
+     * so getTextureSize() + getTextureId() never redraw twice, while alternating between two
+     * pre-allocated Bitmaps across frames so Media3 always re-uploads the updated HUD texture.
      */
     private class HudBitmapOverlay(
         private val track: TelemetryTrack,
@@ -67,24 +67,27 @@ class VideoExporter(private val context: Context) {
     ) : BitmapOverlay() {
 
         private val renderer = HudRenderer()
-        private var videoWidth = 1920
-        private var videoHeight = 1080
+        private var videoWidth = 1080
+        private var videoHeight = 1920
         private var bitmapA: Bitmap? = null
         private var bitmapB: Bitmap? = null
         private var canvasA: Canvas? = null
         private var canvasB: Canvas? = null
+        private var activeBitmap: Bitmap? = null
+        private var lastPtsUs: Long = Long.MIN_VALUE
         private var useA = true
 
+        @Synchronized
         override fun configure(videoSize: Size) {
             super.configure(videoSize)
             videoWidth = videoSize.width.coerceAtLeast(2)
             videoHeight = videoSize.height.coerceAtLeast(2)
+            lastPtsUs = Long.MIN_VALUE
+            activeBitmap = null
             allocateBuffers()
         }
 
         private fun allocateBuffers() {
-            bitmapA?.recycle()
-            bitmapB?.recycle()
             val a = Bitmap.createBitmap(videoWidth, videoHeight, Bitmap.Config.ARGB_8888)
             val b = Bitmap.createBitmap(videoWidth, videoHeight, Bitmap.Config.ARGB_8888)
             bitmapA = a
@@ -93,8 +96,13 @@ class VideoExporter(private val context: Context) {
             canvasB = Canvas(b)
         }
 
+        @Synchronized
         override fun getBitmap(presentationTimeUs: Long): Bitmap {
-            if (bitmapA == null || bitmapB == null) {
+            val cached = activeBitmap
+            if (cached != null && !cached.isRecycled && presentationTimeUs == lastPtsUs) {
+                return cached
+            }
+            if (bitmapA == null || bitmapB == null || bitmapA!!.isRecycled || bitmapB!!.isRecycled) {
                 allocateBuffers()
             }
             val bmp = if (useA) bitmapA!! else bitmapB!!
@@ -113,11 +121,18 @@ class VideoExporter(private val context: Context) {
                 config = hudConfig,
                 isBlackBlendMode = isBlackBlend
             )
+            activeBitmap = bmp
+            lastPtsUs = presentationTimeUs
             return bmp
         }
 
+        @Synchronized
         override fun release() {
-            super.release()
+            try {
+                super.release()
+            } catch (_: Throwable) {
+            }
+            activeBitmap = null
             bitmapA?.recycle()
             bitmapB?.recycle()
             bitmapA = null
@@ -136,32 +151,39 @@ class VideoExporter(private val context: Context) {
         onCompleted: (ExportCompletedInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        val overlay: TextureOverlay = HudBitmapOverlay(
-            track = track,
-            hudConfig = hudConfig,
-            timeOffsetSec = syncOffsetSec,
-            isBlackBlend = false
-        )
+        // Delay slightly so ExoPlayer in PreviewStage finishes releasing its hardware decoder
+        mainHandler.postDelayed({
+            try {
+                val overlay: TextureOverlay = HudBitmapOverlay(
+                    track = track,
+                    hudConfig = hudConfig,
+                    timeOffsetSec = syncOffsetSec,
+                    isBlackBlend = false
+                )
 
-        val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
-        val mediaItem = MediaItem.fromUri(videoUri)
-        val editedItem = EditedMediaItem.Builder(mediaItem)
-            .setEffects(effects)
-            .build()
+                val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
+                val mediaItem = MediaItem.fromUri(videoUri)
+                val editedItem = EditedMediaItem.Builder(mediaItem)
+                    .setEffects(effects)
+                    .build()
 
-        val sequence = EditedMediaItemSequence.Builder(editedItem).build()
-        val composition = Composition.Builder(sequence)
-            .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
-            .build()
+                val sequence = EditedMediaItemSequence.Builder(editedItem).build()
+                val composition = Composition.Builder(sequence)
+                    .setHdrMode(Composition.HDR_MODE_TONE_MAP_HDR_TO_SDR_USING_OPEN_GL)
+                    .build()
 
-        startTransformation(
-            composition = composition,
-            prefix = "StravaHUD_Video",
-            tempFilesToClean = emptyList(),
-            onProgress = onProgress,
-            onCompleted = onCompleted,
-            onError = onError
-        )
+                startTransformation(
+                    composition = composition,
+                    prefix = "StravaHUD_Video",
+                    tempFilesToClean = emptyList(),
+                    onProgress = onProgress,
+                    onCompleted = onCompleted,
+                    onError = onError
+                )
+            } catch (t: Throwable) {
+                onError("Gagal menyiapkan render video:\n${t.javaClass.simpleName}: ${t.message}")
+            }
+        }, 180L)
     }
 
     fun exportStandaloneOverlay(
@@ -176,54 +198,61 @@ class VideoExporter(private val context: Context) {
         onCompleted: (ExportCompletedInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        val bgFile = try {
-            createSolidBackgroundPng(resolution.width, resolution.height, bgMode.bgColorInt)
-        } catch (e: Exception) {
-            onError("Gagal membuat canvas background: ${e.message}")
-            return
-        }
+        // Generate PNG off the main thread to avoid UI jank/ANR
+        Thread {
+            val bgFile = try {
+                createSolidBackgroundPng(resolution.width, resolution.height, bgMode.bgColorInt)
+            } catch (t: Throwable) {
+                mainHandler.post {
+                    onError("Gagal membuat canvas background:\n${t.javaClass.simpleName}: ${t.message}")
+                }
+                return@Thread
+            }
 
-        val overlay: TextureOverlay = HudBitmapOverlay(
-            track = track,
-            hudConfig = hudConfig,
-            timeOffsetSec = startSec,
-            isBlackBlend = (bgMode == OverlayBackgroundMode.BLACK_SCREEN)
-        )
+            mainHandler.post {
+                try {
+                    val overlay: TextureOverlay = HudBitmapOverlay(
+                        track = track,
+                        hudConfig = hudConfig,
+                        timeOffsetSec = startSec,
+                        isBlackBlend = (bgMode == OverlayBackgroundMode.BLACK_SCREEN)
+                    )
 
-        val durationMs = (durationSec.coerceAtLeast(1.0) * 1000.0).toLong()
-        val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
-        val mediaItem = MediaItem.Builder()
-            .setUri(Uri.fromFile(bgFile))
-            .setImageDurationMs(durationMs)
-            .build()
+                    val durationMs = (durationSec.coerceAtLeast(1.0) * 1000.0).toLong()
+                    val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(Uri.fromFile(bgFile))
+                        .setMimeType(MimeTypes.IMAGE_PNG)
+                        .setImageDurationMs(durationMs)
+                        .build()
 
-        val editedItem = EditedMediaItem.Builder(mediaItem)
-            .setFrameRate(fps.coerceIn(24, 60))
-            .setRemoveAudio(true)
-            .setEffects(effects)
-            .build()
+                    val editedItem = EditedMediaItem.Builder(mediaItem)
+                        .setFrameRate(fps.coerceIn(24, 60))
+                        .setEffects(effects)
+                        .build()
 
-        val sequence = EditedMediaItemSequence.Builder(editedItem).build()
-        val composition = Composition.Builder(sequence).build()
+                    val sequence = EditedMediaItemSequence.Builder(editedItem).build()
+                    val composition = Composition.Builder(sequence).build()
 
-        startTransformation(
-            composition = composition,
-            prefix = "StravaHUD_Overlay",
-            tempFilesToClean = listOf(bgFile),
-            onProgress = onProgress,
-            onCompleted = onCompleted,
-            onError = onError
-        )
+                    startTransformation(
+                        composition = composition,
+                        prefix = "StravaHUD_Overlay",
+                        tempFilesToClean = listOf(bgFile),
+                        onProgress = onProgress,
+                        onCompleted = onCompleted,
+                        onError = onError
+                    )
+                } catch (t: Throwable) {
+                    bgFile.delete()
+                    onError("Gagal menyiapkan render overlay:\n${t.javaClass.simpleName}: ${t.message}")
+                }
+            }
+        }.start()
     }
 
     fun cancel() {
         mainHandler.post {
-            stopProgressPolling()
-            try {
-                activeTransformer?.cancel()
-            } catch (_: Exception) {
-            }
-            activeTransformer = null
+            cancelInternal()
         }
     }
 
@@ -235,7 +264,7 @@ class VideoExporter(private val context: Context) {
         onCompleted: (ExportCompletedInfo) -> Unit,
         onError: (String) -> Unit
     ) {
-        mainHandler.post {
+        try {
             cancelInternal()
 
             val exportDir = File(context.cacheDir, "exports").apply { mkdirs() }
@@ -262,7 +291,7 @@ class VideoExporter(private val context: Context) {
                                     fileName = finalFileName,
                                     fileSizeBytes = sizeBytes
                                 )
-                            } catch (_: Exception) {
+                            } catch (_: Throwable) {
                                 val fallbackUri = FileProvider.getUriForFile(
                                     context,
                                     "${context.packageName}.fileprovider",
@@ -290,7 +319,10 @@ class VideoExporter(private val context: Context) {
                         activeTransformer = null
                         tempFilesToClean.forEach { it.delete() }
                         tempOutput.delete()
-                        onError("Render gagal: ${exportException.message ?: exportException.errorCodeName}")
+                        val causeMsg = exportException.cause?.let {
+                            "\nCause: ${it.javaClass.simpleName}: ${it.message}"
+                        } ?: ""
+                        onError("Render gagal (${exportException.errorCodeName}): ${exportException.message}$causeMsg")
                     }
                 })
                 .build()
@@ -298,14 +330,14 @@ class VideoExporter(private val context: Context) {
             activeTransformer = transformer
             onProgress(0)
 
-            try {
-                transformer.start(composition, tempOutput.absolutePath)
-                startProgressPolling(transformer, onProgress)
-            } catch (e: Exception) {
-                activeTransformer = null
-                tempFilesToClean.forEach { it.delete() }
-                onError("Gagal memulai encoder: ${e.message}")
-            }
+            transformer.start(composition, tempOutput.absolutePath)
+            startProgressPolling(transformer, onProgress)
+        } catch (t: Throwable) {
+            stopProgressPolling()
+            activeTransformer = null
+            tempFilesToClean.forEach { it.delete() }
+            val cause = t.cause?.let { "\nCause: ${it.javaClass.simpleName}: ${it.message}" } ?: ""
+            onError("Gagal memulai encoder:\n${t.javaClass.simpleName}: ${t.message}$cause")
         }
     }
 
@@ -313,7 +345,7 @@ class VideoExporter(private val context: Context) {
         stopProgressPolling()
         try {
             activeTransformer?.cancel()
-        } catch (_: Exception) {
+        } catch (_: Throwable) {
         }
         activeTransformer = null
     }
@@ -323,9 +355,12 @@ class VideoExporter(private val context: Context) {
         val runnable = object : Runnable {
             override fun run() {
                 if (activeTransformer !== transformer) return
-                val state = transformer.getProgress(holder)
-                if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    onProgress(holder.progress.coerceIn(0, 99))
+                try {
+                    val state = transformer.getProgress(holder)
+                    if (state == Transformer.PROGRESS_STATE_AVAILABLE) {
+                        onProgress(holder.progress.coerceIn(0, 99))
+                    }
+                } catch (_: Throwable) {
                 }
                 mainHandler.postDelayed(this, 180L)
             }

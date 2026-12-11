@@ -20,9 +20,12 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.ErrorOutline
 import androidx.compose.material.icons.filled.Palette
@@ -54,12 +57,15 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -84,9 +90,11 @@ import java.util.Locale
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        CrashReporter.install(this)
+        val previousCrash = CrashReporter.consumeLastCrash(this)
         setContent {
             StravaHudTheme {
-                StravaHudApp()
+                StravaHudApp(initialCrashLog = previousCrash)
             }
         }
     }
@@ -94,11 +102,16 @@ class MainActivity : ComponentActivity() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StravaHudApp(vm: MainViewModel = viewModel()) {
+private fun StravaHudApp(
+    initialCrashLog: String? = null,
+    vm: MainViewModel = viewModel()
+) {
     val state by vm.uiState.collectAsState()
     val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     var selectedTab by remember { mutableIntStateOf(0) }
+    var crashLogToShow by remember { mutableStateOf(initialCrashLog) }
 
     // File pickers
     val telemetryPicker = rememberLauncherForActivityResult(
@@ -369,18 +382,67 @@ private fun StravaHudApp(vm: MainViewModel = viewModel()) {
                     )
                 },
                 title = { Text("Export Gagal", color = TextPrimary, fontWeight = FontWeight.Bold) },
-                text = { Text(exp.message, color = TextSecondary, fontSize = 13.sp) },
+                text = {
+                    Text(
+                        text = exp.message,
+                        color = TextSecondary,
+                        fontSize = 12.sp,
+                        modifier = Modifier.verticalScroll(rememberScrollState())
+                    )
+                },
                 confirmButton = {
-                    Button(
-                        onClick = { vm.dismissExportDialog() },
-                        colors = ButtonDefaults.buttonColors(containerColor = StravaOrange)
-                    ) {
-                        Text("OK")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(onClick = {
+                            clipboard.setText(AnnotatedString(exp.message))
+                        }) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Salin Log")
+                        }
+                        Button(
+                            onClick = { vm.dismissExportDialog() },
+                            colors = ButtonDefaults.buttonColors(containerColor = StravaOrange)
+                        ) {
+                            Text("OK")
+                        }
                     }
                 }
             )
         }
 
         ExportState.Idle -> Unit
+    }
+
+    crashLogToShow?.let { crashText ->
+        AlertDialog(
+            onDismissRequest = { crashLogToShow = null },
+            containerColor = BgCard,
+            title = { Text("Log Crash Sebelumnya", color = TextPrimary, fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    text = crashText.take(2500),
+                    color = TextSecondary,
+                    fontSize = 11.sp,
+                    modifier = Modifier.verticalScroll(rememberScrollState())
+                )
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = {
+                        clipboard.setText(AnnotatedString(crashText))
+                    }) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null, modifier = Modifier.size(15.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text("Salin")
+                    }
+                    Button(
+                        onClick = { crashLogToShow = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = StravaOrange)
+                    ) {
+                        Text("Tutup")
+                    }
+                }
+            }
+        )
     }
 }

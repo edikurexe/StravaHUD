@@ -74,7 +74,11 @@ fun PreviewStage(
     val context = LocalContext.current
     val hudRenderer = remember { HudRenderer() }
 
-    val videoUri = if (state.appMode == AppMode.VIDEO_OVERLAY) state.videoMetadata?.uri else null
+    val videoUri = if (state.appMode == AppMode.VIDEO_OVERLAY && state.exportState !is ExportState.Exporting) {
+        state.videoMetadata?.uri
+    } else {
+        null
+    }
 
     val exoPlayer = remember(videoUri) {
         if (videoUri != null) {
