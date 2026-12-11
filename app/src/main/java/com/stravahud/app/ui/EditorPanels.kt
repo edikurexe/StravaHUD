@@ -820,6 +820,15 @@ fun WidgetsTuningTab(
             }
         }
 
+        SectionCard(title = "Keterbacaan Video Siang (Terik Matahari)") {
+            WidgetSwitchRow("Outline Gelap Kontras Tinggi (Teks & Busur)", cfg.highContrastDaylight) {
+                vm.updateHudConfig { c -> c.copy(highContrastDaylight = it) }
+            }
+            WidgetSwitchRow("Vignette Gradien Gelap (Atas & Bawah)", cfg.daylightScrim) {
+                vm.updateHudConfig { c -> c.copy(daylightScrim = it) }
+            }
+        }
+
         SectionCard(title = "Ukuran & Tampilan") {
             SliderControlRow(
                 label = "Ukuran HUD",

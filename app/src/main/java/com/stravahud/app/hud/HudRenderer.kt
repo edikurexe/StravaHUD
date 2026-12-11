@@ -58,7 +58,20 @@ class HudRenderer {
         textAlign = Paint.Align.LEFT
     }
     private val subtleFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+    private val textOutlinePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeJoin = Paint.Join.ROUND
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(235, 5, 8, 14)
+    }
+    private val arcCasingPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.STROKE
+        strokeCap = Paint.Cap.ROUND
+        color = Color.argb(205, 4, 7, 12)
+    }
+    private val scrimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
 
+    private var highContrastActive = true
     private val rectF = RectF()
     private val pathA = Path()
     private val pathB = Path()
@@ -81,6 +94,11 @@ class HudRenderer {
         val u = (min(w, h) / 1000f) * config.scale.coerceIn(0.65f, 1.35f)
 
         val effectiveOpacity = if (isBlackBlendMode) 0f else config.cardOpacity.coerceIn(0f, 0.92f)
+        highContrastActive = config.highContrastDaylight && !isBlackBlendMode
+
+        if (config.daylightScrim && !isBlackBlendMode) {
+            drawDaylightScrim(canvas, w, h)
+        }
 
         when (config.preset) {
             HudPreset.INSTA360_DUAL_ARC -> drawInsta360DualArc(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
@@ -118,8 +136,9 @@ class HudRenderer {
             setDropShadow(valuePaint, u)
             valuePaint.textAlign = Paint.Align.LEFT
             valuePaint.textSize = 23f * u
-            valuePaint.color = Color.argb(235, 245, 248, 255)
-            canvas.drawText(
+            valuePaint.color = Color.argb(245, 250, 252, 255)
+            drawCrispText(
+                canvas,
                 "${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°   •   ${formatClock(frame.epochMs)}",
                 margin,
                 margin + 26f * u,
@@ -193,27 +212,34 @@ class HudRenderer {
                     leftSub = "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}"
                 }
 
-                // Ticks along left '('
+                // Ticks along left '(' (with dark daylight backing)
                 for (i in 0..tickCount) {
                     val f = i.toFloat() / tickCount
                     val deg = leftStart + leftSweep * f
                     val rad = Math.toRadians(deg.toDouble())
                     val isMaj = i % 4 == 0
                     val lit = f <= leftFrac + 0.01f
-                    strokePaint.color = if (lit) leftColor else Color.argb(100, 255, 255, 255)
-                    strokePaint.strokeWidth = (if (isMaj) 3.2f else 1.8f) * u
                     val rIn = if (isMaj) tickInnerR - 2f * u else tickInnerR + 1f * u
-                    canvas.drawLine(
-                        cx + (rIn * cos(rad)).toFloat(),
-                        cy + (rIn * sin(rad)).toFloat(),
-                        cx + (tickOuterR * cos(rad)).toFloat(),
-                        cy + (tickOuterR * sin(rad)).toFloat(),
-                        strokePaint
-                    )
+                    val x0 = cx + (rIn * cos(rad)).toFloat()
+                    val y0 = cy + (rIn * sin(rad)).toFloat()
+                    val x1 = cx + (tickOuterR * cos(rad)).toFloat()
+                    val y1 = cy + (tickOuterR * sin(rad)).toFloat()
+                    val tickW = (if (isMaj) 3.4f else 2.0f) * u
+                    if (highContrastActive) {
+                        arcCasingPaint.strokeWidth = tickW + 4f * u
+                        canvas.drawLine(x0, y0, x1, y1, arcCasingPaint)
+                    }
+                    strokePaint.color = if (lit) leftColor else Color.argb(175, 255, 255, 255)
+                    strokePaint.strokeWidth = tickW
+                    canvas.drawLine(x0, y0, x1, y1, strokePaint)
                 }
 
-                // Track + Active HR Arc
-                arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+                // Track + Active HR Arc (with tight dark daylight rim casing)
+                if (highContrastActive) {
+                    arcCasingPaint.strokeWidth = arcStroke + 7.5f * u
+                    canvas.drawArc(rectF, leftStart, leftSweep, false, arcCasingPaint)
+                }
+                arcTrackPaint.color = Color.argb(if (highContrastActive) 135 else 85, 255, 255, 255)
                 arcTrackPaint.strokeWidth = arcStroke
                 canvas.drawArc(rectF, leftStart, leftSweep, false, arcTrackPaint)
 
@@ -226,7 +252,7 @@ class HudRenderer {
                 val tipRad = Math.toRadians((leftStart + activeLeftSweep).toDouble())
                 val tx = cx + (radius * cos(tipRad)).toFloat()
                 val ty = cy + (radius * sin(tipRad)).toFloat()
-                accentFillPaint.color = Color.argb(100, Color.red(leftColor), Color.green(leftColor), Color.blue(leftColor))
+                accentFillPaint.color = Color.argb(120, Color.red(leftColor), Color.green(leftColor), Color.blue(leftColor))
                 canvas.drawCircle(tx, ty, 12f * u, accentFillPaint)
                 accentFillPaint.color = Color.WHITE
                 canvas.drawCircle(tx, ty, 5.5f * u, accentFillPaint)
@@ -238,16 +264,16 @@ class HudRenderer {
                 labelPaint.textAlign = Paint.Align.LEFT
                 labelPaint.textSize = 18f * u
                 labelPaint.color = leftColor
-                canvas.drawText(leftSub, textX, cy - 34f * u, labelPaint)
+                drawCrispText(canvas, leftSub, textX, cy - 34f * u, labelPaint)
 
                 valuePaint.textAlign = Paint.Align.LEFT
                 valuePaint.textSize = (if (isPortrait) 52f else 62f) * u
                 valuePaint.color = Color.WHITE
-                canvas.drawText(leftMainVal, textX, cy + 20f * u, valuePaint)
+                drawCrispText(canvas, leftMainVal, textX, cy + 20f * u, valuePaint)
 
                 labelPaint.textSize = 18f * u
-                labelPaint.color = Color.argb(210, 230, 238, 250)
-                canvas.drawText(leftUnit, textX, cy + 46f * u, labelPaint)
+                labelPaint.color = Color.argb(235, 238, 244, 255)
+                drawCrispText(canvas, leftUnit, textX, cy + 46f * u, labelPaint)
                 clearDropShadow(valuePaint)
                 clearDropShadow(labelPaint)
             }
@@ -258,27 +284,34 @@ class HudRenderer {
                 val rightSweep = -arcHalfSweep * 2f    // -76 deg counter-clockwise UP to -38 deg (top-right)
                 val spdFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
 
-                // Ticks along right ')'
+                // Ticks along right ')' (with dark daylight backing)
                 for (i in 0..tickCount) {
                     val f = i.toFloat() / tickCount
                     val deg = rightStart + rightSweep * f
                     val rad = Math.toRadians(deg.toDouble())
                     val isMaj = i % 4 == 0
                     val lit = f <= spdFrac + 0.01f
-                    strokePaint.color = if (lit) accent else Color.argb(100, 255, 255, 255)
-                    strokePaint.strokeWidth = (if (isMaj) 3.2f else 1.8f) * u
                     val rIn = if (isMaj) tickInnerR - 2f * u else tickInnerR + 1f * u
-                    canvas.drawLine(
-                        cx + (rIn * cos(rad)).toFloat(),
-                        cy + (rIn * sin(rad)).toFloat(),
-                        cx + (tickOuterR * cos(rad)).toFloat(),
-                        cy + (tickOuterR * sin(rad)).toFloat(),
-                        strokePaint
-                    )
+                    val x0 = cx + (rIn * cos(rad)).toFloat()
+                    val y0 = cy + (rIn * sin(rad)).toFloat()
+                    val x1 = cx + (tickOuterR * cos(rad)).toFloat()
+                    val y1 = cy + (tickOuterR * sin(rad)).toFloat()
+                    val tickW = (if (isMaj) 3.4f else 2.0f) * u
+                    if (highContrastActive) {
+                        arcCasingPaint.strokeWidth = tickW + 4f * u
+                        canvas.drawLine(x0, y0, x1, y1, arcCasingPaint)
+                    }
+                    strokePaint.color = if (lit) accent else Color.argb(175, 255, 255, 255)
+                    strokePaint.strokeWidth = tickW
+                    canvas.drawLine(x0, y0, x1, y1, strokePaint)
                 }
 
-                // Track + Active Speed Arc
-                arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+                // Track + Active Speed Arc (with tight dark daylight rim casing)
+                if (highContrastActive) {
+                    arcCasingPaint.strokeWidth = arcStroke + 7.5f * u
+                    canvas.drawArc(rectF, rightStart, rightSweep, false, arcCasingPaint)
+                }
+                arcTrackPaint.color = Color.argb(if (highContrastActive) 135 else 85, 255, 255, 255)
                 arcTrackPaint.strokeWidth = arcStroke
                 canvas.drawArc(rectF, rightStart, rightSweep, false, arcTrackPaint)
 
@@ -291,7 +324,7 @@ class HudRenderer {
                     val tipRad = Math.toRadians((rightStart + activeRightSweep).toDouble())
                     val tx = cx + (radius * cos(tipRad)).toFloat()
                     val ty = cy + (radius * sin(tipRad)).toFloat()
-                    accentFillPaint.color = Color.argb(100, Color.red(accent), Color.green(accent), Color.blue(accent))
+                    accentFillPaint.color = Color.argb(120, Color.red(accent), Color.green(accent), Color.blue(accent))
                     canvas.drawCircle(tx, ty, 12f * u, accentFillPaint)
                     accentFillPaint.color = Color.WHITE
                     canvas.drawCircle(tx, ty, 5.5f * u, accentFillPaint)
@@ -304,16 +337,16 @@ class HudRenderer {
                 labelPaint.textAlign = Paint.Align.RIGHT
                 labelPaint.textSize = 18f * u
                 labelPaint.color = accent
-                canvas.drawText(config.unit.shortSpeed, textX, cy - 34f * u, labelPaint)
+                drawCrispText(canvas, config.unit.shortSpeed, textX, cy - 34f * u, labelPaint)
 
                 valuePaint.textAlign = Paint.Align.RIGHT
                 valuePaint.textSize = (if (isPortrait) 54f else 66f) * u
                 valuePaint.color = Color.WHITE
-                canvas.drawText(formatPrimarySpeed(frame, config.unit), textX, cy + 20f * u, valuePaint)
+                drawCrispText(canvas, formatPrimarySpeed(frame, config.unit), textX, cy + 20f * u, valuePaint)
 
                 labelPaint.textSize = 17f * u
-                labelPaint.color = Color.argb(200, 225, 235, 248)
-                canvas.drawText("AVG ${formatAvgSpeed(frame, config.unit)}", textX, cy + 46f * u, labelPaint)
+                labelPaint.color = Color.argb(230, 232, 240, 252)
+                drawCrispText(canvas, "AVG ${formatAvgSpeed(frame, config.unit)}", textX, cy + 46f * u, labelPaint)
                 clearDropShadow(valuePaint)
                 clearDropShadow(labelPaint)
             }
@@ -340,7 +373,7 @@ class HudRenderer {
             valuePaint.textAlign = Paint.Align.CENTER
             valuePaint.textSize = (if (isPortrait) 20f else 23f) * u
             valuePaint.color = Color.WHITE
-            canvas.drawText(parts.joinToString("   •   "), w * 0.5f, pillTop + pillH * 0.66f, valuePaint)
+            drawCrispText(canvas, parts.joinToString("   •   "), w * 0.5f, pillTop + pillH * 0.66f, valuePaint)
             clearDropShadow(valuePaint)
             curBottom = pillTop - 12f * u
         }
@@ -534,7 +567,7 @@ class HudRenderer {
             valuePaint.textAlign = Paint.Align.RIGHT
             valuePaint.textSize = 28f * u
             valuePaint.color = Color.WHITE
-            canvas.drawText(parts, rightX, bioY, valuePaint)
+            drawCrispText(canvas, parts, rightX, bioY, valuePaint)
             clearDropShadow(valuePaint)
             bioY -= 44f * u
         }
@@ -553,13 +586,13 @@ class HudRenderer {
                 val (lbl, mainVal, unitStr) = cols[i]
                 labelPaint.textAlign = Paint.Align.RIGHT
                 labelPaint.textSize = 18f * u
-                labelPaint.color = Color.argb(215, 220, 230, 242)
-                canvas.drawText(lbl, cursorX, bioY - 40f * u, labelPaint)
+                labelPaint.color = Color.argb(235, 232, 240, 252)
+                drawCrispText(canvas, lbl, cursorX, bioY - 40f * u, labelPaint)
 
                 valuePaint.textAlign = Paint.Align.RIGHT
                 valuePaint.textSize = 38f * u
                 valuePaint.color = if (i == 2) gradeColor(frame.gradePercent) else Color.WHITE
-                canvas.drawText("$mainVal $unitStr".trim(), cursorX, bioY, valuePaint)
+                drawCrispText(canvas, "$mainVal $unitStr".trim(), cursorX, bioY, valuePaint)
                 cursorX -= spacing
             }
             clearDropShadow(valuePaint)
@@ -792,13 +825,13 @@ class HudRenderer {
             valuePaint.textSize = 112f * u
             valuePaint.color = Color.WHITE
             val spdText = formatPrimarySpeed(frame, config.unit)
-            canvas.drawText(spdText, margin, bottomY - 58f * u, valuePaint)
+            drawCrispText(canvas, spdText, margin, bottomY - 58f * u, valuePaint)
 
             val spdWidth = valuePaint.measureText(spdText)
             labelPaint.textAlign = Paint.Align.LEFT
             labelPaint.textSize = 24f * u
             labelPaint.color = config.accent.colorInt
-            canvas.drawText(config.unit.shortSpeed, margin + spdWidth + 12f * u, bottomY - 64f * u, labelPaint)
+            drawCrispText(canvas, config.unit.shortSpeed, margin + spdWidth + 12f * u, bottomY - 64f * u, labelPaint)
             clearDropShadow(valuePaint)
             clearDropShadow(labelPaint)
         }
@@ -866,8 +899,12 @@ class HudRenderer {
         val totalSweep = 260f
         rectF.set(cx - radius, cy - radius, cx + radius, cy + radius)
 
-        // Track background arc
-        arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+        // Track background arc (with dark daylight casing)
+        if (highContrastActive) {
+            arcCasingPaint.strokeWidth = 21f * u
+            canvas.drawArc(rectF, startAngle, totalSweep, false, arcCasingPaint)
+        }
+        arcTrackPaint.color = Color.argb(if (highContrastActive) 125 else 75, 255, 255, 255)
         arcTrackPaint.strokeWidth = 14f * u
         canvas.drawArc(rectF, startAngle, totalSweep, false, arcTrackPaint)
 
@@ -895,19 +932,19 @@ class HudRenderer {
         bigNumPaint.color = Color.WHITE
         bigNumPaint.textSize = size * 0.30f
         val spdText = formatPrimarySpeed(frame, config.unit)
-        canvas.drawText(spdText, cx, cy + size * 0.08f, bigNumPaint)
+        drawCrispText(canvas, spdText, cx, cy + size * 0.08f, bigNumPaint)
         clearDropShadow(bigNumPaint)
 
         // Unit label
         labelPaint.textAlign = Paint.Align.CENTER
         labelPaint.textSize = size * 0.095f
         labelPaint.color = config.accent.colorInt
-        canvas.drawText(config.unit.shortSpeed, cx, cy + size * 0.24f, labelPaint)
+        drawCrispText(canvas, config.unit.shortSpeed, cx, cy + size * 0.24f, labelPaint)
 
         // Bottom Avg speed mini tag
         labelPaint.textSize = size * 0.075f
-        labelPaint.color = Color.argb(190, 215, 224, 238)
-        canvas.drawText("AVG ${formatAvgSpeed(frame, config.unit)}", cx, cy + size * 0.38f, labelPaint)
+        labelPaint.color = Color.argb(225, 228, 236, 248)
+        drawCrispText(canvas, "AVG ${formatAvgSpeed(frame, config.unit)}", cx, cy + size * 0.38f, labelPaint)
     }
 
     private fun drawGoProRadialDial(
@@ -928,7 +965,7 @@ class HudRenderer {
         val speedFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
 
         // Subtle dark circular vignette for readability on bright snow/sky
-        subtleFillPaint.color = Color.argb(95, 6, 10, 18)
+        subtleFillPaint.color = Color.argb(if (highContrastActive) 150 else 95, 6, 10, 18)
         canvas.drawCircle(cx, cy, size * 0.48f, subtleFillPaint)
 
         // Tick marks (24 minor + 6 major ticks)
@@ -941,7 +978,7 @@ class HudRenderer {
             val r0 = if (isMajor) innerR - 6f * u else innerR + 2f * u
             val r1 = outerR
             val isLit = frac <= speedFrac + 0.005f
-            strokePaint.color = if (isLit) config.accent.colorInt else Color.argb(120, 255, 255, 255)
+            strokePaint.color = if (isLit) config.accent.colorInt else Color.argb(165, 255, 255, 255)
             strokePaint.strokeWidth = (if (isMajor) 4.5f else 2.2f) * u
             canvas.drawLine(
                 cx + (r0 * cos(rad)).toFloat(),
@@ -969,13 +1006,13 @@ class HudRenderer {
         bigNumPaint.textAlign = Paint.Align.CENTER
         bigNumPaint.color = Color.WHITE
         bigNumPaint.textSize = size * 0.27f
-        canvas.drawText(formatPrimarySpeed(frame, config.unit), cx, cy + size * 0.09f, bigNumPaint)
+        drawCrispText(canvas, formatPrimarySpeed(frame, config.unit), cx, cy + size * 0.09f, bigNumPaint)
         clearDropShadow(bigNumPaint)
 
         labelPaint.textAlign = Paint.Align.CENTER
         labelPaint.textSize = size * 0.088f
-        labelPaint.color = Color.argb(215, 235, 240, 250)
-        canvas.drawText(config.unit.shortSpeed, cx, cy + size * 0.25f, labelPaint)
+        labelPaint.color = Color.argb(235, 240, 245, 255)
+        drawCrispText(canvas, config.unit.shortSpeed, cx, cy + size * 0.25f, labelPaint)
     }
 
     private fun drawMiniMapCard(
@@ -1191,9 +1228,9 @@ class HudRenderer {
 
             valuePaint.textAlign = Paint.Align.LEFT
             valuePaint.color = iconColor
-            canvas.drawText(icon, startX, centerY, valuePaint)
+            drawCrispText(canvas, icon, startX, centerY, valuePaint)
             valuePaint.color = Color.WHITE
-            canvas.drawText(text, startX + iconW, centerY, valuePaint)
+            drawCrispText(canvas, text, startX + iconW, centerY, valuePaint)
         }
     }
 
@@ -1210,13 +1247,13 @@ class HudRenderer {
     ) {
         labelPaint.textAlign = Paint.Align.LEFT
         labelPaint.textSize = labelSize
-        labelPaint.color = Color.argb(180, 210, 220, 236)
-        canvas.drawText(label, x, y, labelPaint)
+        labelPaint.color = Color.argb(210, 220, 230, 244)
+        drawCrispText(canvas, label, x, y, labelPaint)
 
         valuePaint.textAlign = Paint.Align.LEFT
         valuePaint.textSize = valueSize
         valuePaint.color = valueColor
-        canvas.drawText(value, x, y + valueSize + 4f * u, valuePaint)
+        drawCrispText(canvas, value, x, y + valueSize + 4f * u, valuePaint)
     }
 
     private fun drawGlassCard(
@@ -1230,17 +1267,57 @@ class HudRenderer {
         u: Float
     ) {
         if (opacity <= 0.01f) return
+        val boosted = if (highContrastActive) (opacity + 0.12f).coerceAtMost(0.92f) else opacity
         rectF.set(left, top, right, bottom)
-        cardFillPaint.color = Color.argb((opacity * 255).toInt().coerceIn(0, 255), 10, 14, 22)
+        cardFillPaint.color = Color.argb((boosted * 255).toInt().coerceIn(0, 255), 8, 12, 19)
         canvas.drawRoundRect(rectF, radius, radius, cardFillPaint)
 
-        cardBorderPaint.color = Color.argb(45, 255, 255, 255)
-        cardBorderPaint.strokeWidth = 1.8f * u
+        cardBorderPaint.color = Color.argb(if (highContrastActive) 75 else 45, 255, 255, 255)
+        cardBorderPaint.strokeWidth = 2.0f * u
         canvas.drawRoundRect(rectF, radius, radius, cardBorderPaint)
     }
 
+    private fun drawDaylightScrim(canvas: Canvas, w: Float, h: Float) {
+        // Subtle top sky gradient scrim
+        val topH = h * 0.18f
+        scrimPaint.shader = LinearGradient(
+            0f, 0f, 0f, topH,
+            Color.argb(120, 0, 0, 0),
+            Color.TRANSPARENT,
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, 0f, w, topH, scrimPaint)
+
+        // Smooth bottom road gradient scrim for razor-sharp daylight HUD legibility
+        val botStart = h * 0.58f
+        scrimPaint.shader = LinearGradient(
+            0f, botStart, 0f, h,
+            Color.TRANSPARENT,
+            Color.argb(175, 0, 0, 0),
+            Shader.TileMode.CLAMP
+        )
+        canvas.drawRect(0f, botStart, w, h, scrimPaint)
+        scrimPaint.shader = null
+    }
+
+    private fun drawCrispText(canvas: Canvas, text: String, x: Float, y: Float, paint: Paint) {
+        if (highContrastActive) {
+            textOutlinePaint.typeface = paint.typeface
+            textOutlinePaint.textSize = paint.textSize
+            textOutlinePaint.textAlign = paint.textAlign
+            textOutlinePaint.strokeWidth = (paint.textSize * 0.15f).coerceIn(2.4f, 11f)
+            canvas.drawText(text, x, y, textOutlinePaint)
+        }
+        canvas.drawText(text, x, y, paint)
+    }
+
     private fun setDropShadow(paint: Paint, u: Float) {
-        paint.setShadowLayer(6f * u, 0f, 2f * u, Color.argb(200, 0, 0, 0))
+        paint.setShadowLayer(
+            (if (highContrastActive) 8f else 6f) * u,
+            0f,
+            2.2f * u,
+            Color.argb(if (highContrastActive) 240 else 200, 0, 0, 0)
+        )
     }
 
     private fun clearDropShadow(paint: Paint) {

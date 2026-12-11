@@ -59,6 +59,8 @@ data class HudConfig(
     val showTripStats: Boolean = true,
     val showCompassClock: Boolean = true,
     val scale: Float = 1.0f,
-    val cardOpacity: Float = 0.62f,
-    val maxGaugeSpeedKmh: Float = 60f
+    val cardOpacity: Float = 0.72f,
+    val maxGaugeSpeedKmh: Float = 60f,
+    val highContrastDaylight: Boolean = true,
+    val daylightScrim: Boolean = true
 )
