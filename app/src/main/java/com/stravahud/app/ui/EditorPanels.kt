@@ -1,5 +1,6 @@
 package com.stravahud.app.ui
 
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileUpload
@@ -32,8 +35,8 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.RangeSlider
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
@@ -43,7 +46,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -54,6 +61,9 @@ import com.stravahud.app.hud.ExportResolution
 import com.stravahud.app.hud.HudPreset
 import com.stravahud.app.hud.OverlayBackgroundMode
 import com.stravahud.app.hud.SpeedUnit
+import com.stravahud.app.telemetry.HighlightType
+import com.stravahud.app.telemetry.TelemetryTrack
+import com.stravahud.app.telemetry.TrackHighlight
 import com.stravahud.app.ui.theme.BgCard
 import com.stravahud.app.ui.theme.BgCardBorder
 import com.stravahud.app.ui.theme.BgSurface
@@ -65,7 +75,7 @@ import java.util.Locale
 import kotlin.math.roundToInt
 
 // =============================================================================
-// TAB 1: MEDIA, GPX/FIT/TCX IMPORT & TELEMETRY SYNC
+// TAB 1: MEDIA, GPX/FIT/TCX IMPORT, PEAK HIGHLIGHTS & START-END TRIMMING
 // =============================================================================
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -113,7 +123,7 @@ fun MediaSyncTab(
             }
         }
 
-        // Strava Telemetry File Card
+        // 1. Strava Telemetry File Card
         SectionCard(title = "1. Data Strava (GPX / FIT / TCX)") {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -190,9 +200,46 @@ fun MediaSyncTab(
             }
         }
 
+        // 2. Smart Peak Highlights Card (Jump directly to Max Speed / Max HR / Max Grade / Max Power / Peak Elev!)
+        if (state.track.highlights.isNotEmpty()) {
+            SectionCard(title = "Titik Puncak / Highlight (Tap untuk Lompat Langsung)") {
+                TrackTimelineSparkline(
+                    track = state.track,
+                    windowStartSec = if (state.appMode == AppMode.STANDALONE_OVERLAY) {
+                        state.standaloneStartSec
+                    } else {
+                        (state.videoTrimStartSec + state.syncOffsetSec).coerceIn(0.0, state.track.durationSec)
+                    },
+                    windowEndSec = if (state.appMode == AppMode.STANDALONE_OVERLAY) {
+                        state.standaloneEndSec
+                    } else {
+                        (state.videoTrimStartSec + state.activeClipDurationSec + state.syncOffsetSec).coerceIn(0.0, state.track.durationSec)
+                    },
+                    playheadSec = state.currentTelemetryTimeSec,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(64.dp)
+                )
+
+                Spacer(Modifier.height(10.dp))
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    state.track.highlights.forEach { hl ->
+                        HighlightChip(
+                            highlight = hl,
+                            onClick = { vm.jumpToHighlight(hl) }
+                        )
+                    }
+                }
+            }
+        }
+
         if (state.appMode == AppMode.VIDEO_OVERLAY) {
-            // Video Picker & Sync Card
-            SectionCard(title = "2. Video & Sinkronisasi Waktu") {
+            // Video Picker, Trimming (Start-End) & Sync Card
+            SectionCard(title = "2. Video, Potong Klip & Sinkronisasi") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
@@ -227,9 +274,24 @@ fun MediaSyncTab(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
+
+                    // Video Trim Start -> End RangeSlider!
+                    if (state.videoFullDurationSec > 2.0) {
+                        Spacer(Modifier.height(12.dp))
+                        TrimRangeControls(
+                            title = "Potong Video (Awal → Akhir)",
+                            startSec = state.videoTrimStartSec,
+                            endSec = state.videoTrimEndSec,
+                            maxSec = state.videoFullDurationSec,
+                            onRangeChange = { s, e -> vm.setVideoTrimRange(s, e) },
+                            onNudgeStart = { vm.nudgeVideoTrimStart(it) },
+                            onNudgeEnd = { vm.nudgeVideoTrimEnd(it) },
+                            onResetFull = { vm.resetVideoTrim() }
+                        )
+                    }
                 }
 
-                Spacer(Modifier.height(10.dp))
+                Spacer(Modifier.height(12.dp))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -251,37 +313,57 @@ fun MediaSyncTab(
 
                 val maxOffset = state.track.durationSec.coerceAtLeast(10.0).toFloat()
                 Slider(
-                    value = state.syncOffsetSec.toFloat().coerceIn(-60f, maxOffset),
+                    value = state.syncOffsetSec.toFloat().coerceIn(-30f, maxOffset),
                     onValueChange = { vm.setSyncOffset(it.toDouble()) },
                     valueRange = -30f..maxOffset,
                     colors = SliderDefaults.colors(thumbColor = InstaCyan, activeTrackColor = InstaCyan)
                 )
 
-                // Precision fine-tune buttons
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     val nudges = listOf(-10.0 to "-10s", -1.0 to "-1s", -0.2 to "-0.2s", 0.2 to "+0.2s", 1.0 to "+1s", 10.0 to "+10s")
                     nudges.forEach { (delta, lbl) ->
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(BgSurface)
-                                .border(1.dp, BgCardBorder, RoundedCornerShape(8.dp))
-                                .clickable { vm.nudgeSync(delta) }
-                                .padding(vertical = 7.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(lbl, color = TextPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        }
+                        SmallNudgeButton(label = lbl, modifier = Modifier.weight(1f)) { vm.nudgeSync(delta) }
                     }
                 }
             }
         } else {
-            // Standalone Overlay (CapCut / VN) Configuration
-            SectionCard(title = "2. Background Overlay (CapCut / VN)") {
+            // Standalone Overlay (CapCut / VN): Start-End Range Trim + Resolution + Background
+            SectionCard(title = "2. Potong Rentang Awal → Akhir Rute") {
+                TrimRangeControls(
+                    title = "Geser Titik Awal & Akhir (menit:detik)",
+                    startSec = state.standaloneStartSec,
+                    endSec = state.standaloneEndSec,
+                    maxSec = state.track.durationSec.coerceAtLeast(2.0),
+                    onRangeChange = { s, e -> vm.setStandaloneRange(s, e) },
+                    onNudgeStart = { vm.nudgeStandaloneStart(it) },
+                    onNudgeEnd = { vm.nudgeStandaloneEnd(it) },
+                    onResetFull = { vm.setStandaloneDurationPreset(state.track.durationSec) }
+                )
+
+                Spacer(Modifier.height(8.dp))
+                Text("Pintasan Durasi dari Titik Awal:", color = TextSecondary, fontSize = 11.sp)
+                Spacer(Modifier.height(4.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    val presets = listOf(15.0 to "15 dtk", 30.0 to "30 dtk", 60.0 to "1 mnt", state.track.durationSec to "Full")
+                    presets.forEach { (dur, lbl) ->
+                        val isSel = kotlin.math.abs(state.activeClipDurationSec - dur) < 1.0
+                        FilterChip(
+                            selected = isSel,
+                            onClick = { vm.setStandaloneDurationPreset(dur) },
+                            label = { Text(lbl, fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = StravaOrange,
+                                selectedLabelColor = Color.White
+                            )
+                        )
+                    }
+                }
+            }
+
+            SectionCard(title = "3. Background Overlay (CapCut / VN)") {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     OverlayBackgroundMode.entries.forEach { bgMode ->
                         val selected = state.overlayBgMode == bgMode
@@ -319,9 +401,7 @@ fun MediaSyncTab(
                 }
             }
 
-            SectionCard(title = "3. Rasio, FPS & Durasi Klip") {
-                Text("Resolusi & Rasio", color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
+            SectionCard(title = "4. Resolusi & Frame Rate") {
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -361,43 +441,232 @@ fun MediaSyncTab(
                         }
                     }
                 }
-
-                Spacer(Modifier.height(10.dp))
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text("Mulai dari titik rute", color = TextSecondary, fontSize = 12.sp)
-                    Text(formatDurationLabel(state.standaloneStartSec), color = InstaCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                }
-                val maxStart = (state.track.durationSec - 3.0).coerceAtLeast(1.0).toFloat()
-                Slider(
-                    value = state.standaloneStartSec.toFloat().coerceIn(0f, maxStart),
-                    onValueChange = { vm.setStandaloneStart(it.toDouble()) },
-                    valueRange = 0f..maxStart,
-                    colors = SliderDefaults.colors(thumbColor = InstaCyan, activeTrackColor = InstaCyan)
-                )
-
-                Text("Durasi Export: ${formatDurationLabel(state.activeClipDurationSec)}", color = TextSecondary, fontSize = 12.sp)
-                Spacer(Modifier.height(6.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val presets = listOf(15.0 to "15 dtk", 30.0 to "30 dtk", 60.0 to "1 mnt", state.track.durationSec to "Full")
-                    presets.forEach { (dur, lbl) ->
-                        val isSel = kotlin.math.abs(state.standaloneDurationSec - dur) < 1.0
-                        FilterChip(
-                            selected = isSel,
-                            onClick = { vm.setStandaloneDuration(dur) },
-                            label = { Text(lbl, fontSize = 11.sp) },
-                            colors = FilterChipDefaults.filterChipColors(
-                                selectedContainerColor = StravaOrange,
-                                selectedLabelColor = Color.White
-                            )
-                        )
-                    }
-                }
             }
         }
+    }
+}
+
+@Composable
+private fun TrackTimelineSparkline(
+    track: TelemetryTrack,
+    windowStartSec: Double,
+    windowEndSec: Double,
+    playheadSec: Double,
+    modifier: Modifier = Modifier
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(10.dp))
+            .background(BgSurface)
+            .border(1.dp, BgCardBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 8.dp, vertical = 6.dp)
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val dur = track.durationSec.coerceAtLeast(1.0)
+            val w = size.width
+            val h = size.height
+
+            // Highlight selected trim window
+            val winL = ((windowStartSec / dur).toFloat().coerceIn(0f, 1f)) * w
+            val winR = ((windowEndSec / dur).toFloat().coerceIn(0f, 1f)) * w
+            if (winR > winL) {
+                drawRect(
+                    color = StravaOrange.copy(alpha = 0.22f),
+                    topLeft = Offset(winL, 0f),
+                    size = Size(winR - winL, h)
+                )
+                drawLine(StravaOrange, Offset(winL, 0f), Offset(winL, h), strokeWidth = 2.5f)
+                drawLine(StravaOrange, Offset(winR, 0f), Offset(winR, h), strokeWidth = 2.5f)
+            }
+
+            // Elevation background silhouette
+            val elev = track.elevationProfile
+            if (elev.size >= 2) {
+                val p = Path()
+                for (i in elev.indices) {
+                    val px = (i.toFloat() / (elev.size - 1)) * w
+                    val py = h - elev[i] * (h * 0.72f) - 2f
+                    if (i == 0) {
+                        p.moveTo(px, h)
+                        p.lineTo(px, py)
+                    } else {
+                        p.lineTo(px, py)
+                    }
+                }
+                p.lineTo(w, h)
+                p.close()
+                drawPath(p, color = Color.White.copy(alpha = 0.12f))
+            }
+
+            // Speed curve line
+            val spd = track.speedProfile
+            if (spd.size >= 2) {
+                val p = Path()
+                for (i in spd.indices) {
+                    val px = (i.toFloat() / (spd.size - 1)) * w
+                    val py = h - spd[i] * (h * 0.85f) - 2f
+                    if (i == 0) p.moveTo(px, py) else p.lineTo(px, py)
+                }
+                drawPath(p, color = InstaCyan.copy(alpha = 0.75f), style = Stroke(width = 2.2f))
+            }
+
+            // Colored Peak Highlight Pins
+            track.highlights.forEach { hl ->
+                val hx = ((hl.timeSec / dur).toFloat().coerceIn(0f, 1f)) * w
+                val col = Color(hl.type.colorHex)
+                drawLine(col.copy(alpha = 0.85f), Offset(hx, 6f), Offset(hx, h), strokeWidth = 2f)
+                drawCircle(col, radius = 5.5f, center = Offset(hx, 6f))
+            }
+
+            // White live playhead marker
+            val phX = ((playheadSec / dur).toFloat().coerceIn(0f, 1f)) * w
+            drawLine(Color.White, Offset(phX, 0f), Offset(phX, h), strokeWidth = 2.5f)
+        }
+    }
+}
+
+@Composable
+private fun HighlightChip(
+    highlight: TrackHighlight,
+    onClick: () -> Unit
+) {
+    val accentCol = Color(highlight.type.colorHex)
+    val iconPrefix = when (highlight.type) {
+        HighlightType.MAX_SPEED -> "⚡"
+        HighlightType.MAX_HR -> "♥"
+        HighlightType.MAX_GRADE -> "⛰"
+        HighlightType.MAX_ELEVATION -> "▲"
+        HighlightType.MAX_POWER -> "⚙"
+    }
+    Row(
+        modifier = Modifier
+            .clip(RoundedCornerShape(20.dp))
+            .background(accentCol.copy(alpha = 0.14f))
+            .border(1.dp, accentCol.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Text(iconPrefix, color = accentCol, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text(
+            text = "${highlight.type.label}: ${highlight.valueLabel}",
+            color = TextPrimary,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold
+        )
+        Text(
+            text = "@${formatDurationLabel(highlight.timeSec)}",
+            color = accentCol,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun TrimRangeControls(
+    title: String,
+    startSec: Double,
+    endSec: Double,
+    maxSec: Double,
+    onRangeChange: (Double, Double) -> Unit,
+    onNudgeStart: (Double) -> Unit,
+    onNudgeEnd: (Double) -> Unit,
+    onResetFull: () -> Unit
+) {
+    val safeMax = maxSec.coerceAtLeast(2.0).toFloat()
+    val sVal = startSec.toFloat().coerceIn(0f, (safeMax - 1f).coerceAtLeast(0f))
+    val eVal = endSec.toFloat().coerceIn((sVal + 1f).coerceAtMost(safeMax), safeMax)
+
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Icon(Icons.Default.ContentCut, contentDescription = null, tint = StravaOrange, modifier = Modifier.size(16.dp))
+            Text(title, color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Text(
+            text = "Reset Full",
+            color = InstaCyan,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.clickable(onClick = onResetFull)
+        )
+    }
+
+    Spacer(Modifier.height(6.dp))
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .background(BgSurface)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        horizontalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text("Awal: ${formatDurationLabel(sVal.toDouble())}", color = StravaOrange, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+        Text("Durasi: ${formatDurationLabel((eVal - sVal).toDouble())}", color = TextPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+        Text("Akhir: ${formatDurationLabel(eVal.toDouble())}", color = InstaCyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+    }
+
+    RangeSlider(
+        value = sVal..eVal,
+        onValueChange = { range ->
+            onRangeChange(range.start.toDouble(), range.endInclusive.toDouble())
+        },
+        valueRange = 0f..safeMax,
+        colors = SliderDefaults.colors(
+            thumbColor = StravaOrange,
+            activeTrackColor = StravaOrange,
+            inactiveTrackColor = BgCardBorder
+        )
+    )
+
+    // Precision Start & End nudge controls
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Geser Awal", color = TextSecondary, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallNudgeButton("-10s", Modifier.weight(1f)) { onNudgeStart(-10.0) }
+                SmallNudgeButton("-1s", Modifier.weight(1f)) { onNudgeStart(-1.0) }
+                SmallNudgeButton("+1s", Modifier.weight(1f)) { onNudgeStart(1.0) }
+                SmallNudgeButton("+10s", Modifier.weight(1f)) { onNudgeStart(10.0) }
+            }
+        }
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+            Text("Geser Akhir", color = TextSecondary, fontSize = 10.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                SmallNudgeButton("-10s", Modifier.weight(1f)) { onNudgeEnd(-10.0) }
+                SmallNudgeButton("-1s", Modifier.weight(1f)) { onNudgeEnd(-1.0) }
+                SmallNudgeButton("+1s", Modifier.weight(1f)) { onNudgeEnd(1.0) }
+                SmallNudgeButton("+10s", Modifier.weight(1f)) { onNudgeEnd(10.0) }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallNudgeButton(
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Box(
+        modifier = modifier
+            .clip(RoundedCornerShape(7.dp))
+            .background(BgSurface)
+            .border(1.dp, BgCardBorder, RoundedCornerShape(7.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 6.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(label, color = TextPrimary, fontSize = 10.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -537,7 +806,7 @@ fun WidgetsTuningTab(
             WidgetSwitchRow("Mini-Map Rute GPS + Titik Bergerak", cfg.showMiniMap) {
                 vm.updateHudConfig { c -> c.copy(showMiniMap = it) }
             }
-            WidgetSwitchRow("Grafik Elevasi & Tanjakan (%)", cfg.showElevationGraph) {
+            WidgetSwitchRow("Grafik Elevasi / Speed Curve", cfg.showElevationGraph) {
                 vm.updateHudConfig { c -> c.copy(showElevationGraph = it) }
             }
             WidgetSwitchRow("Sensor Biometrik (HR / Power / Cadence)", cfg.showBiometrics) {
@@ -601,11 +870,20 @@ fun ExportTab(
                     "Video Input",
                     state.videoMetadata?.let { "${it.displayName} (${it.width}×${it.height})" } ?: "Belum dipilih!"
                 )
+                if (state.videoMetadata != null) {
+                    SummaryRow(
+                        "Potongan Video",
+                        "${formatDurationLabel(state.videoTrimStartSec)} → ${formatDurationLabel(state.videoTrimEndSec)} (${formatDurationLabel(state.activeClipDurationSec)})"
+                    )
+                }
                 SummaryRow("Sync Offset", String.format(Locale.US, "%+.1f detik", state.syncOffsetSec))
             } else {
                 SummaryRow("Resolusi", "${state.exportResolution.label} @ ${state.exportFps}fps")
                 SummaryRow("Background", state.overlayBgMode.label)
-                SummaryRow("Durasi Klip", formatDurationLabel(state.activeClipDurationSec))
+                SummaryRow(
+                    "Rentang Klip",
+                    "${formatDurationLabel(state.standaloneStartSec)} → ${formatDurationLabel(state.standaloneEndSec)} (${formatDurationLabel(state.activeClipDurationSec)})"
+                )
             }
             SummaryRow("Lokasi Simpan", "Galeri -> Movies/StravaHUD/")
         }
@@ -624,9 +902,9 @@ fun ExportTab(
                 Icon(Icons.Default.Info, contentDescription = null, tint = InstaCyan, modifier = Modifier.size(18.dp))
                 Text(
                     text = if (state.overlayBgMode == OverlayBackgroundMode.BLACK_SCREEN) {
-                        "Tips CapCut / VN: Tambahkan video overlay ini sebagai Overlay, lalu pilih Campuran (Blend) -> Filter / Screen. Background hitam akan hilang 100% mulus!"
+                        "Tips CapCut / VN: Tambahkan video overlay ini lewat menu Overlay (track bawah), lalu pilih Campuran (Blend) -> Filter / Screen. Background hitam akan hilang 100% mulus!"
                     } else {
-                        "Tips CapCut / VN: Tambahkan video ini sebagai Overlay, lalu pilih Memotong (Cutout) -> Kunci Kroma (Chroma Key) dan arahkan picker ke warna background."
+                        "Tips CapCut / VN: Tambahkan video ini lewat menu Overlay (track bawah), lalu pilih Memotong (Cutout) -> Kunci Kroma (Chroma Key) dan arahkan picker ke warna background."
                     },
                     color = TextPrimary,
                     fontSize = 12.sp,
@@ -764,7 +1042,7 @@ internal fun formatDurationLabel(sec: Double): String {
     val m = (total % 3600) / 60
     val s = total % 60
     return if (h > 0) {
-        String.format(Locale.US, "%dj %02dm %02ds", h, m, s)
+        String.format(Locale.US, "%d:%02d:%02d", h, m, s)
     } else {
         String.format(Locale.US, "%02d:%02d", m, s)
     }

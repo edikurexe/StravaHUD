@@ -14,6 +14,7 @@ import com.stravahud.app.hud.SpeedUnit
 import com.stravahud.app.telemetry.DemoTrackGenerator
 import com.stravahud.app.telemetry.TelemetryProcessor
 import com.stravahud.app.telemetry.TelemetryTrack
+import com.stravahud.app.telemetry.TrackHighlight
 import com.stravahud.app.video.ExportCompletedInfo
 import com.stravahud.app.video.VideoExporter
 import com.stravahud.app.video.VideoMetadata
@@ -37,35 +38,46 @@ data class StudioUiState(
     val appMode: AppMode = AppMode.VIDEO_OVERLAY,
     val track: TelemetryTrack = DemoTrackGenerator.createSampleRide(),
     val videoMetadata: VideoMetadata? = null,
+    val videoTrimStartSec: Double = 0.0,
+    val videoTrimEndSec: Double = 0.0,
     val hudConfig: HudConfig = HudConfig(),
     val syncOffsetSec: Double = 0.0,
     val syncStatusHint: String? = null,
     val standaloneStartSec: Double = 0.0,
-    val standaloneDurationSec: Double = 30.0,
+    val standaloneEndSec: Double = 30.0,
     val exportResolution: ExportResolution = ExportResolution.PORTRAIT_1080,
     val exportFps: Int = 30,
     val overlayBgMode: OverlayBackgroundMode = OverlayBackgroundMode.BLACK_SCREEN,
     val isPlaying: Boolean = true,
     val previewPosSec: Double = 0.0,
+    val seekNonce: Long = 0L,
     val isLoadingFile: Boolean = false,
     val snackbarMessage: String? = null,
     val exportState: ExportState = ExportState.Idle
 ) {
+    val videoFullDurationSec: Double
+        get() = ((videoMetadata?.durationMs ?: 0L) / 1000.0).coerceAtLeast(0.0)
+
     val activeClipDurationSec: Double
         get() = when (appMode) {
             AppMode.VIDEO_OVERLAY -> {
-                val vidMs = videoMetadata?.durationMs ?: 0L
-                if (vidMs > 0L) vidMs / 1000.0 else track.durationSec.coerceAtLeast(1.0)
+                if (videoMetadata != null && videoFullDurationSec > 0.5) {
+                    (videoTrimEndSec - videoTrimStartSec).coerceIn(1.0, videoFullDurationSec)
+                } else {
+                    track.durationSec.coerceAtLeast(1.0)
+                }
             }
             AppMode.STANDALONE_OVERLAY -> {
-                val maxAvail = (track.durationSec - standaloneStartSec).coerceAtLeast(1.0)
-                min(standaloneDurationSec, maxAvail).coerceAtLeast(1.0)
+                (standaloneEndSec - standaloneStartSec).coerceIn(1.0, track.durationSec.coerceAtLeast(1.0))
             }
         }
 
     val currentTelemetryTimeSec: Double
         get() = when (appMode) {
-            AppMode.VIDEO_OVERLAY -> (previewPosSec + syncOffsetSec).coerceIn(0.0, track.durationSec)
+            AppMode.VIDEO_OVERLAY -> {
+                val base = if (videoMetadata != null) videoTrimStartSec else 0.0
+                (base + previewPosSec + syncOffsetSec).coerceIn(0.0, track.durationSec)
+            }
             AppMode.STANDALONE_OVERLAY -> (standaloneStartSec + previewPosSec).coerceIn(0.0, track.durationSec)
         }
 }
@@ -79,18 +91,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setAppMode(mode: AppMode) {
         _uiState.update { state ->
-            val updatedPreset = if (mode == AppMode.STANDALONE_OVERLAY &&
-                state.exportResolution.height > state.exportResolution.width &&
-                state.hudConfig.preset == HudPreset.INSTA360_SPORT
-            ) {
-                state.hudConfig
-            } else {
-                state.hudConfig
-            }
             state.copy(
                 appMode = mode,
-                hudConfig = updatedPreset,
-                previewPosSec = 0.0
+                previewPosSec = 0.0,
+                seekNonce = state.seekNonce + 1
             )
         }
     }
@@ -103,13 +107,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _uiState.update { state ->
                     val autoSync = computeAutoSyncOffset(state.videoMetadata, track)
                     val recommendedMaxSpd = computeNiceMaxGaugeSpeed(track.maxSpeedMps * 3.6)
+                    val initialEnd = min(30.0, track.durationSec).coerceAtLeast(min(5.0, track.durationSec))
                     state.copy(
                         track = track,
                         syncOffsetSec = autoSync.first,
                         syncStatusHint = autoSync.second,
                         standaloneStartSec = 0.0,
-                        standaloneDurationSec = min(30.0, track.durationSec).coerceAtLeast(5.0),
+                        standaloneEndSec = initialEnd,
                         previewPosSec = 0.0,
+                        seekNonce = state.seekNonce + 1,
                         hudConfig = state.hudConfig.copy(maxGaugeSpeedKmh = recommendedMaxSpd),
                         isLoadingFile = false,
                         snackbarMessage = "Berhasil memuat ${track.sourceFormat}: ${track.name} (${track.points.size} titik)"
@@ -128,14 +134,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun loadDemoTrack() {
         val demo = DemoTrackGenerator.createSampleRide()
-        _uiState.update {
-            it.copy(
+        _uiState.update { state ->
+            state.copy(
                 track = demo,
                 syncOffsetSec = 0.0,
                 syncStatusHint = "Mode Demo aktif",
                 standaloneStartSec = 0.0,
-                standaloneDurationSec = 30.0,
+                standaloneEndSec = 30.0,
                 previewPosSec = 0.0,
+                seekNonce = state.seekNonce + 1,
                 snackbarMessage = "Demo Ride dimuat (3 menit, lengkap HR/Power/Cadence)"
             )
         }
@@ -146,6 +153,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val meta = VideoMetadataHelper.extract(getApplication(), uri)
+                val fullSec = (meta.durationMs / 1000.0).coerceAtLeast(1.0)
                 _uiState.update { state ->
                     val autoSync = computeAutoSyncOffset(meta, state.track)
                     val autoPreset = if (meta.height > meta.width && state.hudConfig.preset == HudPreset.INSTA360_SPORT) {
@@ -156,10 +164,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     state.copy(
                         appMode = AppMode.VIDEO_OVERLAY,
                         videoMetadata = meta,
+                        videoTrimStartSec = 0.0,
+                        videoTrimEndSec = fullSec,
                         syncOffsetSec = autoSync.first,
                         syncStatusHint = autoSync.second,
                         hudConfig = state.hudConfig.copy(preset = autoPreset),
                         previewPosSec = 0.0,
+                        seekNonce = state.seekNonce + 1,
                         isPlaying = true,
                         isLoadingFile = false,
                         snackbarMessage = "Video dimuat: ${meta.displayName} (${meta.width}×${meta.height})"
@@ -178,8 +189,44 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun clearVideo() {
         _uiState.update {
-            it.copy(videoMetadata = null, previewPosSec = 0.0, syncStatusHint = null)
+            it.copy(
+                videoMetadata = null,
+                videoTrimStartSec = 0.0,
+                videoTrimEndSec = 0.0,
+                previewPosSec = 0.0,
+                syncStatusHint = null
+            )
         }
+    }
+
+    fun setVideoTrimRange(startSec: Double, endSec: Double) {
+        _uiState.update { state ->
+            val maxDur = state.videoFullDurationSec.coerceAtLeast(1.0)
+            val s = startSec.coerceIn(0.0, (maxDur - 1.0).coerceAtLeast(0.0))
+            val e = endSec.coerceIn((s + 1.0).coerceAtMost(maxDur), maxDur)
+            val newClipDur = (e - s).coerceAtLeast(1.0)
+            state.copy(
+                videoTrimStartSec = s,
+                videoTrimEndSec = e,
+                previewPosSec = state.previewPosSec.coerceIn(0.0, newClipDur),
+                seekNonce = state.seekNonce + 1
+            )
+        }
+    }
+
+    fun nudgeVideoTrimStart(deltaSec: Double) {
+        val s = _uiState.value
+        setVideoTrimRange(s.videoTrimStartSec + deltaSec, s.videoTrimEndSec)
+    }
+
+    fun nudgeVideoTrimEnd(deltaSec: Double) {
+        val s = _uiState.value
+        setVideoTrimRange(s.videoTrimStartSec, s.videoTrimEndSec + deltaSec)
+    }
+
+    fun resetVideoTrim() {
+        val s = _uiState.value
+        setVideoTrimRange(0.0, s.videoFullDurationSec.coerceAtLeast(1.0))
     }
 
     fun setSyncOffset(offsetSec: Double) {
@@ -193,21 +240,117 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         setSyncOffset(_uiState.value.syncOffsetSec + deltaSec)
     }
 
-    fun setStandaloneStart(startSec: Double) {
+    fun setStandaloneRange(startSec: Double, endSec: Double) {
         _uiState.update { state ->
-            val maxStart = (state.track.durationSec - 1.0).coerceAtLeast(0.0)
-            val clampedStart = startSec.coerceIn(0.0, maxStart)
-            state.copy(standaloneStartSec = clampedStart, previewPosSec = 0.0)
+            val maxDur = state.track.durationSec.coerceAtLeast(2.0)
+            val s = startSec.coerceIn(0.0, (maxDur - 2.0).coerceAtLeast(0.0))
+            val e = endSec.coerceIn((s + 2.0).coerceAtMost(maxDur), maxDur)
+            val newClipDur = (e - s).coerceAtLeast(1.0)
+            state.copy(
+                standaloneStartSec = s,
+                standaloneEndSec = e,
+                previewPosSec = state.previewPosSec.coerceIn(0.0, newClipDur)
+            )
         }
     }
 
-    fun setStandaloneDuration(durationSec: Double) {
+    fun nudgeStandaloneStart(deltaSec: Double) {
+        val s = _uiState.value
+        setStandaloneRange(s.standaloneStartSec + deltaSec, s.standaloneEndSec)
+    }
+
+    fun nudgeStandaloneEnd(deltaSec: Double) {
+        val s = _uiState.value
+        setStandaloneRange(s.standaloneStartSec, s.standaloneEndSec + deltaSec)
+    }
+
+    fun setStandaloneDurationPreset(durationSec: Double) {
         _uiState.update { state ->
-            val maxAvail = (state.track.durationSec - state.standaloneStartSec).coerceAtLeast(1.0)
-            state.copy(
-                standaloneDurationSec = durationSec.coerceIn(3.0, maxAvail),
-                previewPosSec = 0.0
-            )
+            val maxDur = state.track.durationSec.coerceAtLeast(2.0)
+            if (durationSec >= maxDur - 0.5) {
+                state.copy(standaloneStartSec = 0.0, standaloneEndSec = maxDur, previewPosSec = 0.0)
+            } else {
+                var s = state.standaloneStartSec.coerceIn(0.0, (maxDur - 2.0).coerceAtLeast(0.0))
+                var e = s + durationSec
+                if (e > maxDur) {
+                    e = maxDur
+                    s = (e - durationSec).coerceAtLeast(0.0)
+                }
+                state.copy(standaloneStartSec = s, standaloneEndSec = e, previewPosSec = 0.0)
+            }
+        }
+    }
+
+    /**
+     * Jumps directly to a peak telemetry highlight (Max Speed, Max HR, Max Grade, Max Power, Peak Elev)
+     * and auto-frames the trim window around that moment so users don't have to scroll through long tracks.
+     */
+    fun jumpToHighlight(highlight: TrackHighlight) {
+        _uiState.update { state ->
+            val peakSec = highlight.timeSec.coerceIn(0.0, state.track.durationSec)
+            val peakStr = formatDurationLabel(peakSec)
+
+            if (state.appMode == AppMode.STANDALONE_OVERLAY) {
+                val maxDur = state.track.durationSec.coerceAtLeast(2.0)
+                val window = (state.standaloneEndSec - state.standaloneStartSec).coerceIn(15.0, 45.0).coerceAtMost(maxDur)
+                var start = (peakSec - window * 0.5).coerceAtLeast(0.0)
+                var end = start + window
+                if (end > maxDur) {
+                    end = maxDur
+                    start = (end - window).coerceAtLeast(0.0)
+                }
+                val previewAt = (peakSec - start).coerceIn(0.0, (end - start).coerceAtLeast(0.5))
+                state.copy(
+                    standaloneStartSec = start,
+                    standaloneEndSec = end,
+                    previewPosSec = previewAt,
+                    seekNonce = state.seekNonce + 1,
+                    snackbarMessage = "${highlight.type.label} (${highlight.valueLabel} @ $peakStr) — potong otomatis ${formatDurationLabel(start)} → ${formatDurationLabel(end)}"
+                )
+            } else {
+                val vid = state.videoMetadata
+                if (vid != null && state.videoFullDurationSec > 1.0) {
+                    val vidDur = state.videoFullDurationSec
+                    val posInVideo = peakSec - state.syncOffsetSec
+                    if (posInVideo in 0.0..vidDur) {
+                        // Peak falls inside current synced video: center trim around it (or keep full if short)
+                        val trimWindow = min(vidDur, 30.0)
+                        var tStart = (posInVideo - trimWindow * 0.5).coerceAtLeast(0.0)
+                        var tEnd = tStart + trimWindow
+                        if (tEnd > vidDur) {
+                            tEnd = vidDur
+                            tStart = (tEnd - trimWindow).coerceAtLeast(0.0)
+                        }
+                        val relPos = (posInVideo - tStart).coerceIn(0.0, (tEnd - tStart).coerceAtLeast(0.5))
+                        state.copy(
+                            videoTrimStartSec = tStart,
+                            videoTrimEndSec = tEnd,
+                            previewPosSec = relPos,
+                            seekNonce = state.seekNonce + 1,
+                            snackbarMessage = "Lompat ke ${highlight.type.label} (${highlight.valueLabel} @ $peakStr) di video"
+                        )
+                    } else {
+                        // Peak outside current sync offset: snap syncOffset so peak lands in middle of clip
+                        val clipMid = state.videoTrimStartSec + state.activeClipDurationSec * 0.5
+                        val newSync = (peakSec - clipMid).coerceIn(-300.0, state.track.durationSec)
+                        state.copy(
+                            syncOffsetSec = newSync,
+                            syncStatusHint = "Disinkronkan ke ${highlight.type.label} ($peakStr)",
+                            previewPosSec = state.activeClipDurationSec * 0.5,
+                            seekNonce = state.seekNonce + 1,
+                            snackbarMessage = "Sync digeser ke ${highlight.type.label} (${highlight.valueLabel} @ $peakStr)"
+                        )
+                    }
+                } else {
+                    // No video picked yet — preview straight at the peak moment
+                    state.copy(
+                        syncOffsetSec = 0.0,
+                        previewPosSec = peakSec,
+                        seekNonce = state.seekNonce + 1,
+                        snackbarMessage = "Preview di ${highlight.type.label}: ${highlight.valueLabel} @ $peakStr"
+                    )
+                }
+            }
         }
     }
 
@@ -227,14 +370,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(isPlaying = !it.isPlaying) }
     }
 
-    fun setPlaying(playing: Boolean) {
-        _uiState.update { it.copy(isPlaying = playing) }
-    }
-
-    fun setPreviewPosition(posSec: Double) {
+    fun setPreviewPosition(posSec: Double, userScrub: Boolean = false) {
         _uiState.update { state ->
             val maxDur = state.activeClipDurationSec.coerceAtLeast(0.1)
-            state.copy(previewPosSec = posSec.coerceIn(0.0, maxDur))
+            state.copy(
+                previewPosSec = posSec.coerceIn(0.0, maxDur),
+                seekNonce = if (userScrub) state.seekNonce + 1 else state.seekNonce
+            )
         }
     }
 
@@ -270,6 +412,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     track = state.track,
                     hudConfig = state.hudConfig,
                     syncOffsetSec = state.syncOffsetSec,
+                    trimStartSec = state.videoTrimStartSec,
+                    trimEndSec = state.videoTrimEndSec,
+                    videoFullDurationSec = state.videoFullDurationSec,
                     onProgress = { pct ->
                         _uiState.update { s ->
                             if (s.exportState is ExportState.Exporting) s.copy(exportState = ExportState.Exporting(pct)) else s

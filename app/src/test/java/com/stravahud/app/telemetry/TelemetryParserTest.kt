@@ -18,6 +18,9 @@ class TelemetryParserTest {
         assertEquals(160, track.elevationProfile.size)
         assertEquals(160, track.gradeProfile.size)
         assertEquals(160, track.speedProfile.size)
+        assertTrue(track.highlights.any { it.type == HighlightType.MAX_SPEED })
+        assertTrue(track.highlights.any { it.type == HighlightType.MAX_HR })
+        assertTrue(track.highlights.any { it.type == HighlightType.MAX_GRADE })
 
         val mid = track.sampleAt(90.5)
         assertEquals(90.5, mid.timeSec, 1e-4)

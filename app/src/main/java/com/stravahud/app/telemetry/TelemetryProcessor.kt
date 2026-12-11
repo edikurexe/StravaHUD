@@ -216,6 +216,7 @@ object TelemetryProcessor {
         val elevProfile = buildElevationProfile(points, minEle, maxEle, sampleCount = 160)
         val gradeProfile = buildGradeProfile(points, sampleCount = 160)
         val speedProfile = buildSpeedProfile(points, maxSpeed, sampleCount = 160)
+        val highlights = detectHighlights(points)
 
         return TelemetryTrack(
             name = name,
@@ -237,7 +238,8 @@ object TelemetryProcessor {
             mapPoints = mapPoints,
             elevationProfile = elevProfile,
             gradeProfile = gradeProfile,
-            speedProfile = speedProfile
+            speedProfile = speedProfile,
+            highlights = highlights
         )
     }
 
@@ -350,6 +352,73 @@ object TelemetryProcessor {
             arr[i] = (points[cursor].speedMps / ceiling).toFloat().coerceIn(0f, 1f)
         }
         return arr
+    }
+
+    private fun detectHighlights(points: List<TelemetryPoint>): List<TrackHighlight> {
+        if (points.isEmpty()) return emptyList()
+        val list = mutableListOf<TrackHighlight>()
+
+        // 1. Max Speed
+        val maxSpdPt = points.maxByOrNull { it.speedMps }
+        if (maxSpdPt != null && maxSpdPt.speedMps > 0.5) {
+            list.add(
+                TrackHighlight(
+                    type = HighlightType.MAX_SPEED,
+                    timeSec = maxSpdPt.timeSec,
+                    valueLabel = String.format(java.util.Locale.US, "%.1f km/h", maxSpdPt.speedMps * 3.6)
+                )
+            )
+        }
+
+        // 2. Max Heart Rate
+        val maxHrPt = points.filter { it.heartRateBpm != null }.maxByOrNull { it.heartRateBpm ?: 0 }
+        if (maxHrPt?.heartRateBpm != null) {
+            list.add(
+                TrackHighlight(
+                    type = HighlightType.MAX_HR,
+                    timeSec = maxHrPt.timeSec,
+                    valueLabel = "${maxHrPt.heartRateBpm} BPM"
+                )
+            )
+        }
+
+        // 3. Max Gradient (steepest climb)
+        val maxGradePt = points.maxByOrNull { it.gradePercent }
+        if (maxGradePt != null && maxGradePt.gradePercent >= 1.0) {
+            list.add(
+                TrackHighlight(
+                    type = HighlightType.MAX_GRADE,
+                    timeSec = maxGradePt.timeSec,
+                    valueLabel = String.format(java.util.Locale.US, "+%.1f%%", maxGradePt.gradePercent)
+                )
+            )
+        }
+
+        // 4. Max Power
+        val maxPwrPt = points.filter { it.powerWatts != null }.maxByOrNull { it.powerWatts ?: 0 }
+        if (maxPwrPt?.powerWatts != null && maxPwrPt.powerWatts > 0) {
+            list.add(
+                TrackHighlight(
+                    type = HighlightType.MAX_POWER,
+                    timeSec = maxPwrPt.timeSec,
+                    valueLabel = "${maxPwrPt.powerWatts}W"
+                )
+            )
+        }
+
+        // 5. Highest Elevation Peak
+        val maxElePt = points.maxByOrNull { it.elevationM }
+        if (maxElePt != null && maxElePt.elevationM > 1.0) {
+            list.add(
+                TrackHighlight(
+                    type = HighlightType.MAX_ELEVATION,
+                    timeSec = maxElePt.timeSec,
+                    valueLabel = "${kotlin.math.round(maxElePt.elevationM).toInt()} m"
+                )
+            )
+        }
+
+        return list
     }
 
     private fun looksLikeTcx(bytes: ByteArray): Boolean {

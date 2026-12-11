@@ -83,6 +83,7 @@ class HudRenderer {
         val effectiveOpacity = if (isBlackBlendMode) 0f else config.cardOpacity.coerceIn(0f, 0.92f)
 
         when (config.preset) {
+            HudPreset.INSTA360_DUAL_ARC -> drawInsta360DualArc(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.INSTA360_SPORT -> drawInsta360Sport(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.GARMIN_VIRB -> drawGarminVirb(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.GARMIN_EDGE_CLIMBPRO -> drawGarminEdgeClimbPro(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
@@ -91,6 +92,275 @@ class HudRenderer {
             HudPreset.STRAVA_PRO -> drawStravaPro(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.REELS_VERTICAL -> drawReelsVertical(canvas, w, h, u, isPortrait, track, frame, config, effectiveOpacity)
             HudPreset.MINIMAL_CINEMA -> drawMinimalCinema(canvas, w, h, u, isPortrait, track, frame, config)
+        }
+    }
+
+    // -------------------------------------------------------------------------
+    // PRESET 0: INSTA360 DUAL-ARC ( ) COCKPIT HUD (Left Arc HR, Right Arc Speed)
+    // -------------------------------------------------------------------------
+    private fun drawInsta360DualArc(
+        canvas: Canvas,
+        w: Float,
+        h: Float,
+        u: Float,
+        isPortrait: Boolean,
+        track: TelemetryTrack,
+        frame: TelemetryFrame,
+        config: HudConfig,
+        cardOpacity: Float
+    ) {
+        val margin = 38f * u
+        val bottomY = h - (if (isPortrait) h * 0.085f else margin)
+        val accent = config.accent.colorInt
+
+        // Top-Left: Subtle Compass & Clock Stamp
+        if (config.showCompassClock) {
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.LEFT
+            valuePaint.textSize = 23f * u
+            valuePaint.color = Color.argb(235, 245, 248, 255)
+            canvas.drawText(
+                "${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°   •   ${formatClock(frame.epochMs)}",
+                margin,
+                margin + 26f * u,
+                valuePaint
+            )
+            clearDropShadow(valuePaint)
+        }
+
+        // Top-Right: Authentic Clean Floating GPS Route Trace
+        if (config.showMiniMap && track.hasGps) {
+            val mapSize = (if (isPortrait) 185f else 210f) * u
+            drawMiniMapCard(
+                canvas,
+                w - margin - mapSize,
+                margin,
+                mapSize,
+                mapSize,
+                track,
+                frame,
+                config,
+                cardOpacity * 0.4f,
+                u,
+                showCard = false
+            )
+        }
+
+        // CENTER DUAL-ARC BRACKETS: (   )
+        // Left arc '(' = Heart Rate (or Grade fallback if no HR sensor)
+        // Right arc ')' = Speed
+        if (config.showSpeedometer || config.showBiometrics) {
+            val cx = w * 0.5f
+            val cy = if (isPortrait) h * 0.56f else h * 0.54f
+            val maxRByW = (w * 0.5f) - (if (isPortrait) 96f * u else 160f * u)
+            val maxRByH = (h * 0.36f)
+            val baseR = (if (isPortrait) w * 0.42f else min(w, h) * 0.40f) * config.scale.coerceIn(0.7f, 1.25f)
+            val radius = baseR.coerceIn(135f * u, min(maxRByW, maxRByH).coerceAtLeast(145f * u))
+
+            val arcHalfSweep = 38f // 76-degree tall symmetrical curved brackets (  )
+            val arcStroke = 11f * u
+            rectF.set(cx - radius, cy - radius, cx + radius, cy + radius)
+
+            // Subtle ticks along outer edge of both brackets
+            val tickCount = 16
+            val tickOuterR = radius + 16f * u
+            val tickInnerR = radius + 8f * u
+
+            // --- LEFT BRACKET '(' : HEART RATE (or Grade fallback) ---
+            if (config.showBiometrics) {
+                val leftStart = 180f - arcHalfSweep // 142 deg (bottom-left)
+                val leftSweep = arcHalfSweep * 2f   // +76 deg clockwise UP to 218 deg (top-left)
+
+                val hr = frame.heartRateBpm
+                val leftFrac: Float
+                val leftColor: Int
+                val leftMainVal: String
+                val leftUnit: String
+                val leftSub: String
+
+                if (hr != null) {
+                    leftFrac = ((hr - 60f) / 140f).coerceIn(0.05f, 1f)
+                    val z = hrZoneIndex(hr)
+                    leftColor = hrZoneColor(z)
+                    leftMainVal = "$hr"
+                    leftUnit = "BPM"
+                    leftSub = "♥ ZONE $z"
+                } else {
+                    leftFrac = ((frame.gradePercent.toFloat() + 10f) / 25f).coerceIn(0.05f, 1f)
+                    leftColor = gradeColor(frame.gradePercent)
+                    leftMainVal = formatGrade(frame.gradePercent)
+                    leftUnit = "GRADE"
+                    leftSub = "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}"
+                }
+
+                // Ticks along left '('
+                for (i in 0..tickCount) {
+                    val f = i.toFloat() / tickCount
+                    val deg = leftStart + leftSweep * f
+                    val rad = Math.toRadians(deg.toDouble())
+                    val isMaj = i % 4 == 0
+                    val lit = f <= leftFrac + 0.01f
+                    strokePaint.color = if (lit) leftColor else Color.argb(100, 255, 255, 255)
+                    strokePaint.strokeWidth = (if (isMaj) 3.2f else 1.8f) * u
+                    val rIn = if (isMaj) tickInnerR - 2f * u else tickInnerR + 1f * u
+                    canvas.drawLine(
+                        cx + (rIn * cos(rad)).toFloat(),
+                        cy + (rIn * sin(rad)).toFloat(),
+                        cx + (tickOuterR * cos(rad)).toFloat(),
+                        cy + (tickOuterR * sin(rad)).toFloat(),
+                        strokePaint
+                    )
+                }
+
+                // Track + Active HR Arc
+                arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+                arcTrackPaint.strokeWidth = arcStroke
+                canvas.drawArc(rectF, leftStart, leftSweep, false, arcTrackPaint)
+
+                val activeLeftSweep = leftSweep * leftFrac
+                arcActivePaint.color = leftColor
+                arcActivePaint.strokeWidth = arcStroke
+                canvas.drawArc(rectF, leftStart, activeLeftSweep, false, arcActivePaint)
+
+                // Glowing tip dot on left arc
+                val tipRad = Math.toRadians((leftStart + activeLeftSweep).toDouble())
+                val tx = cx + (radius * cos(tipRad)).toFloat()
+                val ty = cy + (radius * sin(tipRad)).toFloat()
+                accentFillPaint.color = Color.argb(100, Color.red(leftColor), Color.green(leftColor), Color.blue(leftColor))
+                canvas.drawCircle(tx, ty, 12f * u, accentFillPaint)
+                accentFillPaint.color = Color.WHITE
+                canvas.drawCircle(tx, ty, 5.5f * u, accentFillPaint)
+
+                // HR Numeric Readout tucked neatly beside left '(' apex
+                val textX = cx - radius + 28f * u
+                setDropShadow(valuePaint, u)
+                setDropShadow(labelPaint, u)
+                labelPaint.textAlign = Paint.Align.LEFT
+                labelPaint.textSize = 18f * u
+                labelPaint.color = leftColor
+                canvas.drawText(leftSub, textX, cy - 34f * u, labelPaint)
+
+                valuePaint.textAlign = Paint.Align.LEFT
+                valuePaint.textSize = (if (isPortrait) 52f else 62f) * u
+                valuePaint.color = Color.WHITE
+                canvas.drawText(leftMainVal, textX, cy + 20f * u, valuePaint)
+
+                labelPaint.textSize = 18f * u
+                labelPaint.color = Color.argb(210, 230, 238, 250)
+                canvas.drawText(leftUnit, textX, cy + 46f * u, labelPaint)
+                clearDropShadow(valuePaint)
+                clearDropShadow(labelPaint)
+            }
+
+            // --- RIGHT BRACKET ')' : SPEED ---
+            if (config.showSpeedometer) {
+                val rightStart = arcHalfSweep          // +38 deg (bottom-right)
+                val rightSweep = -arcHalfSweep * 2f    // -76 deg counter-clockwise UP to -38 deg (top-right)
+                val spdFrac = (frame.speedKmh.toFloat() / config.maxGaugeSpeedKmh.coerceAtLeast(15f)).coerceIn(0f, 1f)
+
+                // Ticks along right ')'
+                for (i in 0..tickCount) {
+                    val f = i.toFloat() / tickCount
+                    val deg = rightStart + rightSweep * f
+                    val rad = Math.toRadians(deg.toDouble())
+                    val isMaj = i % 4 == 0
+                    val lit = f <= spdFrac + 0.01f
+                    strokePaint.color = if (lit) accent else Color.argb(100, 255, 255, 255)
+                    strokePaint.strokeWidth = (if (isMaj) 3.2f else 1.8f) * u
+                    val rIn = if (isMaj) tickInnerR - 2f * u else tickInnerR + 1f * u
+                    canvas.drawLine(
+                        cx + (rIn * cos(rad)).toFloat(),
+                        cy + (rIn * sin(rad)).toFloat(),
+                        cx + (tickOuterR * cos(rad)).toFloat(),
+                        cy + (tickOuterR * sin(rad)).toFloat(),
+                        strokePaint
+                    )
+                }
+
+                // Track + Active Speed Arc
+                arcTrackPaint.color = Color.argb(75, 255, 255, 255)
+                arcTrackPaint.strokeWidth = arcStroke
+                canvas.drawArc(rectF, rightStart, rightSweep, false, arcTrackPaint)
+
+                val activeRightSweep = rightSweep * spdFrac
+                if (kotlin.math.abs(activeRightSweep) > 0.5f) {
+                    arcActivePaint.color = accent
+                    arcActivePaint.strokeWidth = arcStroke
+                    canvas.drawArc(rectF, rightStart, activeRightSweep, false, arcActivePaint)
+
+                    val tipRad = Math.toRadians((rightStart + activeRightSweep).toDouble())
+                    val tx = cx + (radius * cos(tipRad)).toFloat()
+                    val ty = cy + (radius * sin(tipRad)).toFloat()
+                    accentFillPaint.color = Color.argb(100, Color.red(accent), Color.green(accent), Color.blue(accent))
+                    canvas.drawCircle(tx, ty, 12f * u, accentFillPaint)
+                    accentFillPaint.color = Color.WHITE
+                    canvas.drawCircle(tx, ty, 5.5f * u, accentFillPaint)
+                }
+
+                // Speed Numeric Readout tucked neatly beside right ')' apex
+                val textX = cx + radius - 28f * u
+                setDropShadow(valuePaint, u)
+                setDropShadow(labelPaint, u)
+                labelPaint.textAlign = Paint.Align.RIGHT
+                labelPaint.textSize = 18f * u
+                labelPaint.color = accent
+                canvas.drawText(config.unit.shortSpeed, textX, cy - 34f * u, labelPaint)
+
+                valuePaint.textAlign = Paint.Align.RIGHT
+                valuePaint.textSize = (if (isPortrait) 54f else 66f) * u
+                valuePaint.color = Color.WHITE
+                canvas.drawText(formatPrimarySpeed(frame, config.unit), textX, cy + 20f * u, valuePaint)
+
+                labelPaint.textSize = 17f * u
+                labelPaint.color = Color.argb(200, 225, 235, 248)
+                canvas.drawText("AVG ${formatAvgSpeed(frame, config.unit)}", textX, cy + 46f * u, labelPaint)
+                clearDropShadow(valuePaint)
+                clearDropShadow(labelPaint)
+            }
+        }
+
+        // Bottom Strip: Clean Compact Trip Metrics + Optional Elevation Profile
+        var curBottom = bottomY
+        if (config.showTripStats) {
+            val parts = mutableListOf<String>()
+            parts.add("${formatDistance(frame, config.unit)} ${config.unit.shortDist}")
+            parts.add("${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}")
+            parts.add(formatGrade(frame.gradePercent))
+            frame.powerWatts?.let { if (config.showBiometrics) parts.add("⚡ ${it}W") }
+            frame.cadenceRpm?.let { if (config.showBiometrics) parts.add("${it} RPM") }
+            parts.add(formatElapsed(frame.timeSec))
+
+            val pillH = 54f * u
+            val pillTop = curBottom - pillH
+            val pillW = (w - margin * 2f).coerceAtMost(760f * u)
+            val pillLeft = (w - pillW) * 0.5f
+            drawGlassCard(canvas, pillLeft, pillTop, pillLeft + pillW, curBottom, 27f * u, cardOpacity * 0.8f, u)
+
+            setDropShadow(valuePaint, u)
+            valuePaint.textAlign = Paint.Align.CENTER
+            valuePaint.textSize = (if (isPortrait) 20f else 23f) * u
+            valuePaint.color = Color.WHITE
+            canvas.drawText(parts.joinToString("   •   "), w * 0.5f, pillTop + pillH * 0.66f, valuePaint)
+            clearDropShadow(valuePaint)
+            curBottom = pillTop - 12f * u
+        }
+
+        if (config.showElevationGraph) {
+            val gW = (w - margin * 2f).coerceAtMost(540f * u)
+            val gH = 62f * u
+            drawElevationGraphCard(
+                canvas,
+                (w - gW) * 0.5f,
+                curBottom - gH,
+                gW,
+                gH,
+                track,
+                frame,
+                config,
+                cardOpacity * 0.65f,
+                u,
+                showCard = false
+            )
         }
     }
 

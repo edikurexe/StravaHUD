@@ -105,13 +105,35 @@ fun PreviewStage(
 
     val latestPreviewPos by rememberUpdatedState(state.previewPosSec)
     val latestOnSeek by rememberUpdatedState(onSeek)
+    val latestTrimStartMs by rememberUpdatedState((state.videoTrimStartSec * 1000.0).toLong().coerceAtLeast(0L))
+    val latestTrimEndMs by rememberUpdatedState(
+        if (state.videoTrimEndSec > state.videoTrimStartSec + 0.5) {
+            (state.videoTrimEndSec * 1000.0).toLong()
+        } else {
+            (state.videoMetadata?.durationMs ?: 0L).coerceAtLeast(1000L)
+        }
+    )
 
-    // Drive smooth 30fps live HUD playback ticker
+    // Programmatic seeks (from Jump-to-Peak or Trim RangeSlider updates)
+    LaunchedEffect(exoPlayer, state.seekNonce) {
+        if (exoPlayer != null) {
+            val targetMs = latestTrimStartMs + (state.previewPosSec * 1000.0).toLong()
+            exoPlayer.seekTo(targetMs.coerceIn(latestTrimStartMs, latestTrimEndMs))
+        }
+    }
+
+    // Drive smooth 30fps live HUD playback ticker (looping cleanly inside trimmed clip range)
     LaunchedEffect(exoPlayer, state.isPlaying, state.appMode, state.activeClipDurationSec) {
         if (exoPlayer != null) {
             while (true) {
                 if (exoPlayer.isPlaying || state.isPlaying) {
-                    latestOnSeek(exoPlayer.currentPosition / 1000.0)
+                    val posMs = exoPlayer.currentPosition
+                    if (posMs < latestTrimStartMs - 80L || posMs >= latestTrimEndMs) {
+                        exoPlayer.seekTo(latestTrimStartMs)
+                        latestOnSeek(0.0)
+                    } else {
+                        latestOnSeek(((posMs - latestTrimStartMs).coerceAtLeast(0L)) / 1000.0)
+                    }
                 }
                 delay(33L)
             }
@@ -270,7 +292,7 @@ fun PreviewStage(
             Slider(
                 value = state.previewPosSec.toFloat().coerceIn(0f, maxDur),
                 onValueChange = { sec ->
-                    exoPlayer?.seekTo((sec * 1000f).toLong())
+                    exoPlayer?.seekTo(latestTrimStartMs + (sec * 1000f).toLong())
                     onSeek(sec.toDouble())
                 },
                 valueRange = 0f..maxDur,

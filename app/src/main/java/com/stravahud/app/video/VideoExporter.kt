@@ -147,6 +147,9 @@ class VideoExporter(private val context: Context) {
         track: TelemetryTrack,
         hudConfig: HudConfig,
         syncOffsetSec: Double,
+        trimStartSec: Double = 0.0,
+        trimEndSec: Double = 0.0,
+        videoFullDurationSec: Double = 0.0,
         onProgress: (Int) -> Unit,
         onCompleted: (ExportCompletedInfo) -> Unit,
         onError: (String) -> Unit
@@ -154,16 +157,30 @@ class VideoExporter(private val context: Context) {
         // Delay slightly so ExoPlayer in PreviewStage finishes releasing its hardware decoder
         mainHandler.postDelayed({
             try {
+                val safeStart = trimStartSec.coerceAtLeast(0.0)
+                val isTrimmed = videoFullDurationSec > 0.5 &&
+                    (safeStart > 0.05 || (trimEndSec > safeStart + 0.5 && trimEndSec < videoFullDurationSec - 0.05))
+
                 val overlay: TextureOverlay = HudBitmapOverlay(
                     track = track,
                     hudConfig = hudConfig,
-                    timeOffsetSec = syncOffsetSec,
+                    timeOffsetSec = syncOffsetSec + (if (isTrimmed) safeStart else 0.0),
                     isBlackBlend = false
                 )
 
                 val effects = Effects(emptyList(), listOf(OverlayEffect(listOf(overlay))))
-                val mediaItem = MediaItem.fromUri(videoUri)
-                val editedItem = EditedMediaItem.Builder(mediaItem)
+                val mediaItemBuilder = MediaItem.Builder().setUri(videoUri)
+                if (isTrimmed) {
+                    val startMs = (safeStart * 1000.0).toLong().coerceAtLeast(0L)
+                    val endMs = (trimEndSec * 1000.0).toLong().coerceAtLeast(startMs + 500L)
+                    mediaItemBuilder.setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(startMs)
+                            .setEndPositionMs(endMs)
+                            .build()
+                    )
+                }
+                val editedItem = EditedMediaItem.Builder(mediaItemBuilder.build())
                     .setEffects(effects)
                     .build()
 

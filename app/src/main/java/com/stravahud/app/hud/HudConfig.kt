@@ -3,6 +3,7 @@ package com.stravahud.app.hud
 import android.graphics.Color
 
 enum class HudPreset(val title: String, val subtitle: String) {
+    INSTA360_DUAL_ARC("Insta360 Dual-Arc ( )", "Busur kiri ( HR & busur kanan ) Speed ala kokpit Insta360"),
     INSTA360_SPORT("Insta360 Sport", "Arc speedometer + glass telemetry & GPS map"),
     GARMIN_VIRB("Garmin VIRB Classic", "Dial jarum berangka + kompas pita atas + HR zone"),
     GARMIN_EDGE_CLIMBPRO("Garmin Edge / ClimbPro", "Grid cyclocomp + grafik tanjakan berwarna ClimbPro"),

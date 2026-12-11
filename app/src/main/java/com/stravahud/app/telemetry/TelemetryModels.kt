@@ -85,6 +85,20 @@ data class MapProjection(
     }
 }
 
+enum class HighlightType(val label: String, val colorHex: Long) {
+    MAX_SPEED("Max Speed", 0xFF00E5FF),
+    MAX_HR("Max HR", 0xFFFF453A),
+    MAX_GRADE("Max Tanjakan", 0xFFFF9F0A),
+    MAX_ELEVATION("Puncak Elev", 0xFF30D158),
+    MAX_POWER("Max Power", 0xFFFFD60A)
+}
+
+data class TrackHighlight(
+    val type: HighlightType,
+    val timeSec: Double,
+    val valueLabel: String
+)
+
 data class TelemetryTrack(
     val name: String,
     val sourceFormat: String,
@@ -105,7 +119,8 @@ data class TelemetryTrack(
     val mapPoints: List<Pair<Float, Float>>,
     val elevationProfile: FloatArray,
     val gradeProfile: FloatArray = FloatArray(0),
-    val speedProfile: FloatArray = FloatArray(0)
+    val speedProfile: FloatArray = FloatArray(0),
+    val highlights: List<TrackHighlight> = emptyList()
 ) {
     fun sampleAt(timeSecInput: Double): TelemetryFrame {
         if (points.isEmpty()) {
