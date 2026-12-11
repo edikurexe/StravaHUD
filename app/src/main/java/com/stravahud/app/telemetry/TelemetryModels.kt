@@ -64,6 +64,19 @@ data class TelemetryFrame(
 
     /** Pace in seconds per km, or null if stationary. */
     val paceSecPerKm: Double? get() = if (speedMps > 0.3) 1000.0 / speedMps else null
+
+    /** Average pace in seconds per km, or null if stationary. */
+    val avgPaceSecPerKm: Double? get() = if (avgSpeedMps > 0.3) 1000.0 / avgSpeedMps else null
+
+    /**
+     * Running cadence in Steps Per Minute (SPM).
+     * Garmin/COROS FIT files often record single-foot cadence (e.g. 88 -> 176 spm),
+     * while some apps already export full dual-foot cadence (150-210 spm).
+     */
+    val runningCadenceSpm: Int?
+        get() = cadenceRpm?.let { raw ->
+            if (raw in 55..118) raw * 2 else raw
+        }
 }
 
 data class MapProjection(
@@ -96,7 +109,18 @@ enum class HighlightType(val label: String, val colorHex: Long) {
 data class TrackHighlight(
     val type: HighlightType,
     val timeSec: Double,
-    val valueLabel: String
+    val valueLabel: String,
+    val paceLabel: String? = null
+)
+
+data class KmSplit(
+    val kmIndex: Int,
+    val paceSecPerKm: Double,
+    val startTimeSec: Double,
+    val endTimeSec: Double,
+    val avgHrBpm: Int? = null,
+    val elevDeltaM: Double = 0.0,
+    val isPartial: Boolean = false
 )
 
 data class TelemetryTrack(
@@ -121,7 +145,8 @@ data class TelemetryTrack(
     val elevationProfile: FloatArray,
     val gradeProfile: FloatArray = FloatArray(0),
     val speedProfile: FloatArray = FloatArray(0),
-    val highlights: List<TrackHighlight> = emptyList()
+    val highlights: List<TrackHighlight> = emptyList(),
+    val kmSplits: List<KmSplit> = emptyList()
 ) {
     fun sampleAt(timeSecInput: Double): TelemetryFrame {
         if (points.isEmpty()) {

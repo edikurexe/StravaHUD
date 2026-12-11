@@ -70,6 +70,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.stravahud.app.hud.SportCategory
 import com.stravahud.app.ui.ExportState
 import com.stravahud.app.ui.ExportTab
 import com.stravahud.app.ui.MainViewModel
@@ -170,7 +171,11 @@ private fun StravaHudApp(
                                 fontSize = 16.sp
                             )
                             Text(
-                                text = "Telemetry Video Overlay",
+                                text = if (state.sportCategory == SportCategory.RUNNING) {
+                                    "Mode Lari · Pace, HR Zone & KM Splits"
+                                } else {
+                                    "Mode Sepeda · Telemetry Video Overlay"
+                                },
                                 color = TextSecondary,
                                 fontSize = 11.sp
                             )

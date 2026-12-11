@@ -25,6 +25,8 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCut
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DirectionsBike
+import androidx.compose.material.icons.filled.DirectionsRun
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.FileUpload
 import androidx.compose.material.icons.filled.Info
@@ -61,6 +63,7 @@ import com.stravahud.app.hud.ExportResolution
 import com.stravahud.app.hud.HudPreset
 import com.stravahud.app.hud.OverlayBackgroundMode
 import com.stravahud.app.hud.SpeedUnit
+import com.stravahud.app.hud.SportCategory
 import com.stravahud.app.telemetry.HighlightType
 import com.stravahud.app.telemetry.TelemetryTrack
 import com.stravahud.app.telemetry.TrackHighlight
@@ -144,7 +147,11 @@ fun MediaSyncTab(
                     onClick = { vm.loadDemoTrack() },
                     shape = RoundedCornerShape(10.dp)
                 ) {
-                    Text("Demo", color = InstaCyan, fontSize = 13.sp)
+                    Text(
+                        text = if (state.sportCategory == SportCategory.RUNNING) "Demo Lari" else "Demo Sepeda",
+                        color = InstaCyan,
+                        fontSize = 12.sp
+                    )
                 }
             }
 
@@ -178,21 +185,38 @@ fun MediaSyncTab(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                val summary = String.format(
-                    Locale.US,
-                    "%.2f km  •  Max %.1f km/h  •  +%dm elev  •  %s",
-                    t.totalDistanceM / 1000.0,
-                    t.maxSpeedMps * 3.6,
-                    t.totalElevationGainM.roundToInt(),
-                    formatDurationLabel(t.durationSec)
-                )
+                val summary = if (state.isRunningMode) {
+                    val avgPaceStr = if (t.avgSpeedMps > 0.3) {
+                        val pSec = (1000.0 / t.avgSpeedMps).roundToInt()
+                        String.format(Locale.US, "%d:%02d /km", pSec / 60, pSec % 60)
+                    } else "--:--"
+                    val splitInfo = if (t.kmSplits.isNotEmpty()) "  •  ${t.kmSplits.size} KM splits" else ""
+                    String.format(
+                        Locale.US,
+                        "%.2f km  •  Avg %s  •  +%dm elev  •  %s%s",
+                        t.totalDistanceM / 1000.0,
+                        avgPaceStr,
+                        t.totalElevationGainM.roundToInt(),
+                        formatDurationLabel(t.durationSec),
+                        splitInfo
+                    )
+                } else {
+                    String.format(
+                        Locale.US,
+                        "%.2f km  •  Max %.1f km/h  •  +%dm elev  •  %s",
+                        t.totalDistanceM / 1000.0,
+                        t.maxSpeedMps * 3.6,
+                        t.totalElevationGainM.roundToInt(),
+                        formatDurationLabel(t.durationSec)
+                    )
+                }
                 Text(summary, color = TextSecondary, fontSize = 12.sp)
 
                 val sensors = buildList {
                     if (t.hasGps) add("GPS")
                     if (t.hasHeartRate) add("HR")
                     if (t.hasPower) add("Power")
-                    if (t.hasCadence) add("Cadence")
+                    if (t.hasCadence) add(if (state.isRunningMode) "Cadence (SPM)" else "Cadence")
                 }.joinToString(" · ")
                 if (sensors.isNotEmpty()) {
                     Text("Sensor terdeteksi: $sensors", color = InstaCyan, fontSize = 11.sp)
@@ -230,6 +254,7 @@ fun MediaSyncTab(
                     state.track.highlights.forEach { hl ->
                         HighlightChip(
                             highlight = hl,
+                            isRunningMode = state.isRunningMode,
                             onClick = { vm.jumpToHighlight(hl) }
                         )
                     }
@@ -528,6 +553,7 @@ private fun TrackTimelineSparkline(
 @Composable
 private fun HighlightChip(
     highlight: TrackHighlight,
+    isRunningMode: Boolean,
     onClick: () -> Unit
 ) {
     val accentCol = Color(highlight.type.colorHex)
@@ -538,6 +564,9 @@ private fun HighlightChip(
         HighlightType.MAX_ELEVATION -> "▲"
         HighlightType.MAX_POWER -> "⚙"
     }
+    val usePace = isRunningMode && highlight.type == HighlightType.MAX_SPEED && highlight.paceLabel != null
+    val labelText = if (usePace) "Fastest Pace" else highlight.type.label
+    val valueText = if (usePace) highlight.paceLabel ?: highlight.valueLabel else highlight.valueLabel
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(20.dp))
@@ -550,7 +579,7 @@ private fun HighlightChip(
     ) {
         Text(iconPrefix, color = accentCol, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         Text(
-            text = "${highlight.type.label}: ${highlight.valueLabel}",
+            text = "$labelText: $valueText",
             color = TextPrimary,
             fontSize = 11.sp,
             fontWeight = FontWeight.SemiBold
@@ -686,9 +715,78 @@ fun StylePresetTab(
             .padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        SectionCard(title = "Preset Gaya HUD (Garmin / Insta360 / GoPro / DJI)") {
+        // Sport Category Switcher: HUD Sepeda vs HUD Lari
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(BgCard)
+                .border(1.dp, BgCardBorder, RoundedCornerShape(12.dp))
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SportCategory.entries.forEach { cat ->
+                val selected = state.sportCategory == cat
+                val icon = if (cat == SportCategory.CYCLING) Icons.Default.DirectionsBike else Icons.Default.DirectionsRun
+                val count = HudPreset.entries.count { it.category == cat }
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) StravaOrange else Color.Transparent)
+                        .clickable { vm.setSportCategory(cat) }
+                        .padding(vertical = 10.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center
+                ) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = if (selected) Color.White else TextSecondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "${cat.title} ($count)",
+                        color = if (selected) Color.White else TextSecondary,
+                        fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                        fontSize = 13.sp
+                    )
+                }
+            }
+        }
+
+        if (state.sportCategory == SportCategory.RUNNING) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(InstaCyan.copy(alpha = 0.11f))
+                    .border(1.dp, InstaCyan.copy(alpha = 0.35f), RoundedCornerShape(10.dp))
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Icon(Icons.Default.DirectionsRun, contentDescription = null, tint = InstaCyan, modifier = Modifier.size(18.dp))
+                Text(
+                    text = "Mode Lari aktif: satuan Pace (min/km), Cadence SPM, HR Zone (Z1–Z5), & KM Splits otomatis aktif.",
+                    color = TextPrimary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+
+        val presetsForCategory = HudPreset.entries.filter { it.category == state.sportCategory }
+        val sectionTitle = if (state.sportCategory == SportCategory.CYCLING) {
+            "Preset HUD Sepeda (Garmin / Insta360 / GoPro / DJI)"
+        } else {
+            "Preset HUD Lari / Running (Forerunner / NRC / Marathon / Trail)"
+        }
+
+        SectionCard(title = sectionTitle) {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HudPreset.entries.forEach { preset ->
+                presetsForCategory.forEach { preset ->
                     val selected = state.hudConfig.preset == preset
                     Row(
                         modifier = Modifier
@@ -800,7 +898,10 @@ fun WidgetsTuningTab(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         SectionCard(title = "Elemen Widget Statistik") {
-            WidgetSwitchRow("Speedometer (Gauge & Angka)", cfg.showSpeedometer) {
+            WidgetSwitchRow(
+                if (state.isRunningMode) "Pace / Gauge Utama" else "Speedometer (Gauge & Angka)",
+                cfg.showSpeedometer
+            ) {
                 vm.updateHudConfig { c -> c.copy(showSpeedometer = it) }
             }
             WidgetSwitchRow("Mini-Map Rute GPS + Titik Bergerak", cfg.showMiniMap) {
@@ -811,10 +912,16 @@ fun WidgetsTuningTab(
                     vm.updateHudConfig { c -> c.copy(showMiniMapCard = it) }
                 }
             }
-            WidgetSwitchRow("Grafik Elevasi / Speed Curve", cfg.showElevationGraph) {
+            WidgetSwitchRow(
+                if (state.isRunningMode) "Grafik Elevasi / KM Split Chart" else "Grafik Elevasi / Speed Curve",
+                cfg.showElevationGraph
+            ) {
                 vm.updateHudConfig { c -> c.copy(showElevationGraph = it) }
             }
-            WidgetSwitchRow("Sensor Biometrik (HR / Power / Cadence)", cfg.showBiometrics) {
+            WidgetSwitchRow(
+                if (state.isRunningMode) "Sensor Biometrik (HR Zone / SPM / Power)" else "Sensor Biometrik (HR / Power / Cadence)",
+                cfg.showBiometrics
+            ) {
                 vm.updateHudConfig { c -> c.copy(showBiometrics = it) }
             }
             WidgetSwitchRow("Statistik Perjalanan (Jarak, Elev, Waktu)", cfg.showTripStats) {
@@ -849,13 +956,15 @@ fun WidgetsTuningTab(
                 range = 0f..0.90f,
                 onValueChange = { vm.updateHudConfig { c -> c.copy(cardOpacity = it) } }
             )
-            SliderControlRow(
-                label = "Batas Max Dial Speedometer",
-                valueLabel = "${cfg.maxGaugeSpeedKmh.roundToInt()} km/h",
-                value = cfg.maxGaugeSpeedKmh,
-                range = 25f..100f,
-                onValueChange = { vm.updateHudConfig { c -> c.copy(maxGaugeSpeedKmh = it) } }
-            )
+            if (state.sportCategory == SportCategory.CYCLING) {
+                SliderControlRow(
+                    label = "Batas Max Dial Speedometer",
+                    valueLabel = "${cfg.maxGaugeSpeedKmh.roundToInt()} km/h",
+                    value = cfg.maxGaugeSpeedKmh,
+                    range = 25f..100f,
+                    onValueChange = { vm.updateHudConfig { c -> c.copy(maxGaugeSpeedKmh = it) } }
+                )
+            }
         }
     }
 }
@@ -877,6 +986,7 @@ fun ExportTab(
     ) {
         SectionCard(title = "Ringkasan Render") {
             SummaryRow("Mode Output", state.appMode.title)
+            SummaryRow("Kategori HUD", state.sportCategory.title)
             SummaryRow("Gaya HUD", state.hudConfig.preset.title)
             SummaryRow("Sumber Data", "${state.track.sourceFormat} — ${state.track.name}")
             if (state.appMode == AppMode.VIDEO_OVERLAY) {

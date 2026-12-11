@@ -29,6 +29,20 @@ class TelemetryParserTest {
     }
 
     @Test
+    fun demoRunGeneratesKmSplitsAndSpmCadence() {
+        val runTrack = DemoTrackGenerator.createSampleRun()
+        assertTrue(runTrack.totalDistanceM > 4500.0)
+        assertTrue(runTrack.kmSplits.size >= 4)
+        assertTrue(runTrack.kmSplits.all { it.paceSecPerKm in 200.0..420.0 })
+        val maxSpeedHl = runTrack.highlights.firstOrNull { it.type == HighlightType.MAX_SPEED }
+        assertTrue(maxSpeedHl?.paceLabel?.contains("/km") == true)
+
+        val mid = runTrack.sampleAt(runTrack.durationSec * 0.5)
+        assertTrue((mid.runningCadenceSpm ?: 0) in 160..200)
+        assertTrue((mid.paceSecPerKm ?: 0.0) in 220.0..380.0)
+    }
+
+    @Test
     fun fitParserDecodesMinimalRecordMessage() {
         // Construct a valid minimal FIT file with 1 definition + 2 record messages (msg #20)
         val data = ArrayList<Byte>()

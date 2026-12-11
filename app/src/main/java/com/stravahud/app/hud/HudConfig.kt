@@ -2,16 +2,86 @@ package com.stravahud.app.hud
 
 import android.graphics.Color
 
-enum class HudPreset(val title: String, val subtitle: String) {
-    INSTA360_DUAL_ARC("Insta360 Dual-Arc ( )", "Busur kiri ( HR & busur kanan ) Speed ala kokpit Insta360"),
-    INSTA360_SPORT("Insta360 Sport", "Arc speedometer + glass telemetry & GPS map"),
-    GARMIN_VIRB("Garmin VIRB Classic", "Dial jarum berangka + kompas pita atas + HR zone"),
-    GARMIN_EDGE_CLIMBPRO("Garmin Edge / ClimbPro", "Grid cyclocomp + grafik tanjakan berwarna ClimbPro"),
-    DJI_MIMO("DJI Mimo Action", "Kapsul tipis modern + grafik kecepatan live"),
-    GOPRO_TELEMETRY("GoPro Quik", "Radial dial gauge + vector GPS & terrain"),
-    STRAVA_PRO("Strava Pro", "Bold Strava stats + elevation graph & route"),
-    REELS_VERTICAL("Reels / TikTok", "Safe-zone layout khusus video vertikal 9:16"),
-    MINIMAL_CINEMA("Minimal Cinema", "Tipografi bersih transparan tanpa kotak berat")
+enum class SportCategory(val title: String, val subtitle: String) {
+    CYCLING("HUD Sepeda", "Gowes · Road · MTB · Action Cam"),
+    RUNNING("HUD Lari", "Road Run · Marathon · Trail")
+}
+
+enum class HudPreset(
+    val title: String,
+    val subtitle: String,
+    val category: SportCategory
+) {
+    // --- CYCLING / ACTION-CAM PRESETS ---
+    INSTA360_DUAL_ARC(
+        "Insta360 Dual-Arc ( )",
+        "Busur kiri ( HR & busur kanan ) Speed ala kokpit Insta360",
+        SportCategory.CYCLING
+    ),
+    INSTA360_SPORT(
+        "Insta360 Sport",
+        "Arc speedometer + glass telemetry & GPS map",
+        SportCategory.CYCLING
+    ),
+    GARMIN_VIRB(
+        "Garmin VIRB Classic",
+        "Dial jarum berangka + kompas pita atas + HR zone",
+        SportCategory.CYCLING
+    ),
+    GARMIN_EDGE_CLIMBPRO(
+        "Garmin Edge / ClimbPro",
+        "Grid cyclocomp + grafik tanjakan berwarna ClimbPro",
+        SportCategory.CYCLING
+    ),
+    DJI_MIMO(
+        "DJI Mimo Action",
+        "Kapsul tipis modern + grafik kecepatan live",
+        SportCategory.CYCLING
+    ),
+    GOPRO_TELEMETRY(
+        "GoPro Quik",
+        "Radial dial gauge + vector GPS & terrain",
+        SportCategory.CYCLING
+    ),
+    STRAVA_PRO(
+        "Strava Pro",
+        "Bold Strava stats + elevation graph & route",
+        SportCategory.CYCLING
+    ),
+    REELS_VERTICAL(
+        "Reels / TikTok",
+        "Safe-zone layout khusus video vertikal 9:16",
+        SportCategory.CYCLING
+    ),
+    MINIMAL_CINEMA(
+        "Minimal Cinema",
+        "Tipografi bersih transparan tanpa kotak berat",
+        SportCategory.CYCLING
+    ),
+
+    // --- RUNNING PRESETS ---
+    GARMIN_FORERUNNER(
+        "Garmin Forerunner / COROS",
+        "Ring jam tangan lari + busur HR Zone Z1–Z5, Pace besar, SPM & KM",
+        SportCategory.RUNNING
+    ),
+    NRC_AESTHETIC_RUN(
+        "NRC / Strava Aesthetic Run",
+        "Tipografi editorial transparan viral Reels/TikTok + rute GPS polos",
+        SportCategory.RUNNING
+    ),
+    MARATHON_BROADCAST(
+        "Marathon Broadcast Ticker",
+        "Bar siaran maraton + grafik batang KM Split, Live Pace & HR Zone",
+        SportCategory.RUNNING
+    ),
+    TRAIL_RUN_PRO(
+        "Trail Run / Ultra Pro",
+        "Pace + Grade %, Elevation Gain, profil tanjakan gunung & minimap",
+        SportCategory.RUNNING
+    );
+
+    val isRunning: Boolean get() = category == SportCategory.RUNNING
 }
 
 enum class SpeedUnit(val label: String, val shortSpeed: String, val shortDist: String, val shortElev: String) {

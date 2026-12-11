@@ -217,6 +217,7 @@ object TelemetryProcessor {
         val gradeProfile = buildGradeProfile(points, sampleCount = 160)
         val speedProfile = buildSpeedProfile(points, maxSpeed, sampleCount = 160)
         val highlights = detectHighlights(points)
+        val kmSplits = computeKmSplits(points)
 
         return TelemetryTrack(
             name = name,
@@ -240,7 +241,8 @@ object TelemetryProcessor {
             elevationProfile = elevProfile,
             gradeProfile = gradeProfile,
             speedProfile = speedProfile,
-            highlights = highlights
+            highlights = highlights,
+            kmSplits = kmSplits
         )
     }
 
@@ -382,14 +384,17 @@ object TelemetryProcessor {
         if (points.isEmpty()) return emptyList()
         val list = mutableListOf<TrackHighlight>()
 
-        // 1. Max Speed
+        // 1. Max Speed / Fastest Pace
         val maxSpdPt = points.maxByOrNull { it.speedMps }
         if (maxSpdPt != null && maxSpdPt.speedMps > 0.5) {
+            val paceSec = (1000.0 / maxSpdPt.speedMps).toInt()
+            val paceStr = String.format(java.util.Locale.US, "%d:%02d /km", paceSec / 60, paceSec % 60)
             list.add(
                 TrackHighlight(
                     type = HighlightType.MAX_SPEED,
                     timeSec = maxSpdPt.timeSec,
-                    valueLabel = String.format(java.util.Locale.US, "%.1f km/h", maxSpdPt.speedMps * 3.6)
+                    valueLabel = String.format(java.util.Locale.US, "%.1f km/h", maxSpdPt.speedMps * 3.6),
+                    paceLabel = paceStr
                 )
             )
         }
@@ -443,6 +448,77 @@ object TelemetryProcessor {
         }
 
         return list
+    }
+
+    private fun computeKmSplits(points: List<TelemetryPoint>): List<KmSplit> {
+        if (points.size < 2) return emptyList()
+        val splits = mutableListOf<KmSplit>()
+        var nextKm = 1
+        var splitStartTime = points.first().timeSec
+        var splitStartEle = points.first().elevationM
+        var splitStartDist = points.first().distanceM
+        var hrSum = 0L
+        var hrCount = 0
+
+        for (i in 1 until points.size) {
+            val prev = points[i - 1]
+            val cur = points[i]
+            cur.heartRateBpm?.let {
+                hrSum += it
+                hrCount++
+            }
+
+            while (cur.distanceM >= nextKm * 1000.0 && nextKm <= 100) {
+                val targetDist = nextKm * 1000.0
+                val segDist = (cur.distanceM - prev.distanceM).coerceAtLeast(1e-6)
+                val frac = ((targetDist - prev.distanceM) / segDist).coerceIn(0.0, 1.0)
+                val crossTime = prev.timeSec + (cur.timeSec - prev.timeSec) * frac
+                val crossEle = prev.elevationM + (cur.elevationM - prev.elevationM) * frac
+                val splitDur = (crossTime - splitStartTime).coerceAtLeast(1.0)
+                val kmDist = (targetDist - splitStartDist).coerceAtLeast(1.0)
+                val paceSecPerKm = splitDur / (kmDist / 1000.0)
+
+                splits.add(
+                    KmSplit(
+                        kmIndex = nextKm,
+                        paceSecPerKm = paceSecPerKm.coerceIn(120.0, 1800.0),
+                        startTimeSec = splitStartTime,
+                        endTimeSec = crossTime,
+                        avgHrBpm = if (hrCount > 0) (hrSum / hrCount).toInt() else null,
+                        elevDeltaM = crossEle - splitStartEle,
+                        isPartial = false
+                    )
+                )
+
+                splitStartTime = crossTime
+                splitStartEle = crossEle
+                splitStartDist = targetDist
+                hrSum = 0L
+                hrCount = 0
+                nextKm++
+            }
+        }
+
+        // Include final partial split if runner covered at least 200m into the next km
+        val last = points.last()
+        val remDist = last.distanceM - splitStartDist
+        val remDur = last.timeSec - splitStartTime
+        if (remDist >= 200.0 && remDur >= 10.0) {
+            val paceSecPerKm = remDur / (remDist / 1000.0)
+            splits.add(
+                KmSplit(
+                    kmIndex = nextKm,
+                    paceSecPerKm = paceSecPerKm.coerceIn(120.0, 1800.0),
+                    startTimeSec = splitStartTime,
+                    endTimeSec = last.timeSec,
+                    avgHrBpm = if (hrCount > 0) (hrSum / hrCount).toInt() else null,
+                    elevDeltaM = last.elevationM - splitStartEle,
+                    isPartial = true
+                )
+            )
+        }
+
+        return splits
     }
 
     private fun looksLikeTcx(bytes: ByteArray): Boolean {

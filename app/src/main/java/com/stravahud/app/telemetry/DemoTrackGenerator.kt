@@ -107,4 +107,107 @@ object DemoTrackGenerator {
             rawPoints = rawPoints
         )
     }
+
+    /**
+     * Generates a realistic 5.2 km tempo run around GBK Senayan (negative split:
+     * Zone 2 warm-up -> Zone 3 steady -> rolling hill -> Zone 4 tempo -> Zone 5 kick finish)
+     * with realistic running pace (5:30 -> 4:18 /km), HR zones, and SPM cadence (168-188 spm).
+     */
+    fun createSampleRun(): TelemetryTrack {
+        val totalSeconds = 1520 // ~25 min 20 sec (~5.1 km)
+        val stepSec = 4
+        val startEpochMs = 1749250800000L
+        val baseLat = -6.2186
+        val baseLon = 106.8020
+
+        val rawPoints = ArrayList<RawTelemetryPoint>(totalSeconds / stepSec + 2)
+        var lat = baseLat
+        var lon = baseLon
+        var distM = 0.0
+        var eleM = 14.0
+
+        var sec = 0
+        while (sec <= totalSeconds) {
+            val p = sec.toDouble() / totalSeconds
+
+            // Pace (sec/km): 330s (5:30) warm-up -> 306s (5:06) steady -> 318s (5:18) bridge hill
+            // -> 286s (4:46) tempo -> 256s (4:16) fast finish kick
+            val paceSecPerKm = when {
+                p < 0.20 -> 334.0 - (p / 0.20) * 18.0 + sin(sec * 0.08) * 5.0
+                p < 0.45 -> 308.0 - sin(((p - 0.20) / 0.25) * PI) * 8.0 + cos(sec * 0.07) * 4.0
+                p < 0.65 -> 314.0 + sin(((p - 0.45) / 0.20) * PI) * 14.0 + sin(sec * 0.09) * 4.0
+                p < 0.85 -> 292.0 - ((p - 0.65) / 0.20) * 14.0 + cos(sec * 0.1) * 3.5
+                else -> 276.0 - ((p - 0.85) / 0.15) * 22.0 + sin(sec * 0.12) * 3.0
+            }.coerceIn(245.0, 360.0)
+
+            val speedMps = 1000.0 / paceSecPerKm
+
+            // Gentle city + overpass/park hill elevation profile
+            val gradePct = when {
+                p < 0.42 -> 0.4 + sin(sec * 0.03) * 0.9
+                p < 0.56 -> 3.2 + sin(((p - 0.42) / 0.14) * PI) * 3.6
+                p < 0.68 -> -2.6 - sin(((p - 0.56) / 0.12) * PI) * 2.8
+                else -> 0.3 + cos(sec * 0.04) * 0.7
+            }
+
+            // Scenic stadium + city park loop
+            val headingRad = (p * 2.0 * PI) + sin(p * 4.0 * PI) * 0.42
+
+            if (sec > 0) {
+                val stepDist = speedMps * stepSec
+                distM += stepDist
+                val dNorthM = stepDist * cos(headingRad)
+                val dEastM = stepDist * sin(headingRad)
+                lat += dNorthM / 111320.0
+                lon += dEastM / (111320.0 * cos(Math.toRadians(lat)))
+                eleM += stepDist * (gradePct / 100.0)
+            }
+
+            // Realistic HR progression across Z2 -> Z3 -> Z4 -> Z5
+            val hr = when {
+                p < 0.20 -> 128 + (p / 0.20 * 12).toInt()
+                p < 0.45 -> 140 + (((p - 0.20) / 0.25) * 12).toInt()
+                p < 0.65 -> 152 + (sin(((p - 0.45) / 0.20) * PI) * 14).toInt()
+                p < 0.85 -> 162 + (((p - 0.65) / 0.20) * 10).toInt()
+                else -> 172 + (((p - 0.85) / 0.15) * 12).toInt()
+            }
+
+            // Realistic running cadence (SPM)
+            val spm = when {
+                p < 0.20 -> 168 + (sin(sec * 0.05) * 2).toInt()
+                p < 0.65 -> 174 + (cos(sec * 0.06) * 3).toInt()
+                p < 0.85 -> 179 + (sin(sec * 0.08) * 3).toInt()
+                else -> 185 + (cos(sec * 0.1) * 3).toInt()
+            }
+
+            val runningPower = when {
+                p < 0.20 -> 225 + (sin(sec * 0.06) * 10).toInt()
+                p < 0.65 -> 255 + (sin(((p - 0.20) / 0.45) * PI) * 32).toInt()
+                else -> 285 + (((p - 0.65) / 0.35) * 45).toInt()
+            }
+
+            rawPoints.add(
+                RawTelemetryPoint(
+                    epochMs = startEpochMs + sec * 1000L,
+                    lat = lat,
+                    lon = lon,
+                    elevationM = eleM,
+                    speedMps = speedMps,
+                    distanceM = distM,
+                    gradePercent = gradePct,
+                    heartRateBpm = hr,
+                    cadenceRpm = spm,
+                    powerWatts = runningPower,
+                    temperatureC = 26.0
+                )
+            )
+            sec += stepSec
+        }
+
+        return TelemetryProcessor.buildTrack(
+            name = "Demo — GBK 5K Tempo Run",
+            sourceFormat = "DEMO",
+            rawPoints = rawPoints
+        )
+    }
 }

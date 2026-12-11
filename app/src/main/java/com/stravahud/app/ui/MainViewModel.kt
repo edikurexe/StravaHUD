@@ -11,7 +11,9 @@ import com.stravahud.app.hud.HudConfig
 import com.stravahud.app.hud.HudPreset
 import com.stravahud.app.hud.OverlayBackgroundMode
 import com.stravahud.app.hud.SpeedUnit
+import com.stravahud.app.hud.SportCategory
 import com.stravahud.app.telemetry.DemoTrackGenerator
+import com.stravahud.app.telemetry.HighlightType
 import com.stravahud.app.telemetry.TelemetryProcessor
 import com.stravahud.app.telemetry.TelemetryTrack
 import com.stravahud.app.telemetry.TrackHighlight
@@ -36,6 +38,7 @@ sealed interface ExportState {
 
 data class StudioUiState(
     val appMode: AppMode = AppMode.VIDEO_OVERLAY,
+    val sportCategory: SportCategory = SportCategory.CYCLING,
     val track: TelemetryTrack = DemoTrackGenerator.createSampleRide(),
     val videoMetadata: VideoMetadata? = null,
     val videoTrimStartSec: Double = 0.0,
@@ -71,6 +74,9 @@ data class StudioUiState(
                 (standaloneEndSec - standaloneStartSec).coerceIn(1.0, track.durationSec.coerceAtLeast(1.0))
             }
         }
+
+    val isRunningMode: Boolean
+        get() = sportCategory == SportCategory.RUNNING || hudConfig.unit == SpeedUnit.PACE_MIN_KM
 
     val currentTelemetryTimeSec: Double
         get() = when (appMode) {
@@ -133,17 +139,76 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun loadDemoTrack() {
+        val isRun = _uiState.value.sportCategory == SportCategory.RUNNING
+        if (isRun) loadDemoRun() else loadDemoRide()
+    }
+
+    fun loadDemoRide() {
         val demo = DemoTrackGenerator.createSampleRide()
         _uiState.update { state ->
             state.copy(
                 track = demo,
                 syncOffsetSec = 0.0,
-                syncStatusHint = "Mode Demo aktif",
+                syncStatusHint = "Mode Demo Sepeda aktif",
                 standaloneStartSec = 0.0,
                 standaloneEndSec = 30.0,
                 previewPosSec = 0.0,
                 seekNonce = state.seekNonce + 1,
-                snackbarMessage = "Demo Ride dimuat (3 menit, lengkap HR/Power/Cadence)"
+                snackbarMessage = "Demo Sepeda dimuat (3 menit, lengkap HR/Power/Cadence)"
+            )
+        }
+    }
+
+    fun loadDemoRun() {
+        val demo = DemoTrackGenerator.createSampleRun()
+        _uiState.update { state ->
+            state.copy(
+                track = demo,
+                syncOffsetSec = 0.0,
+                syncStatusHint = "Mode Demo Lari 5K aktif",
+                standaloneStartSec = 0.0,
+                standaloneEndSec = 30.0,
+                previewPosSec = 15.0,
+                seekNonce = state.seekNonce + 1,
+                snackbarMessage = "Demo Lari 5K dimuat (Pace, KM Splits, HR Zone & SPM)"
+            )
+        }
+    }
+
+    fun setSportCategory(category: SportCategory) {
+        _uiState.update { state ->
+            if (state.sportCategory == category) return@update state
+            val newPreset = if (state.hudConfig.preset.category == category) {
+                state.hudConfig.preset
+            } else {
+                when (category) {
+                    SportCategory.CYCLING -> HudPreset.INSTA360_DUAL_ARC
+                    SportCategory.RUNNING -> HudPreset.GARMIN_FORERUNNER
+                }
+            }
+            val newUnit = when (category) {
+                SportCategory.CYCLING -> if (state.hudConfig.unit == SpeedUnit.PACE_MIN_KM) SpeedUnit.METRIC_KMH else state.hudConfig.unit
+                SportCategory.RUNNING -> SpeedUnit.PACE_MIN_KM
+            }
+            // If currently on a built-in Demo track, auto-switch to matching sport Demo!
+            // Real user-imported GPX/FIT/TCX files are always preserved untouched.
+            val switchedDemoTrack = if (state.track.sourceFormat == "DEMO") {
+                when (category) {
+                    SportCategory.CYCLING -> DemoTrackGenerator.createSampleRide()
+                    SportCategory.RUNNING -> DemoTrackGenerator.createSampleRun()
+                }
+            } else {
+                state.track
+            }
+            val trackChanged = switchedDemoTrack !== state.track
+            state.copy(
+                sportCategory = category,
+                track = switchedDemoTrack,
+                hudConfig = state.hudConfig.copy(preset = newPreset, unit = newUnit),
+                standaloneStartSec = if (trackChanged) 0.0 else state.standaloneStartSec,
+                standaloneEndSec = if (trackChanged) min(30.0, switchedDemoTrack.durationSec) else state.standaloneEndSec,
+                previewPosSec = if (trackChanged) (if (category == SportCategory.RUNNING) 15.0 else 0.0) else state.previewPosSec,
+                seekNonce = if (trackChanged) state.seekNonce + 1 else state.seekNonce
             )
         }
     }
@@ -156,7 +221,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val fullSec = (meta.durationMs / 1000.0).coerceAtLeast(1.0)
                 _uiState.update { state ->
                     val autoSync = computeAutoSyncOffset(meta, state.track)
-                    val autoPreset = if (meta.height > meta.width && state.hudConfig.preset == HudPreset.INSTA360_SPORT) {
+                    val autoPreset = if (
+                        state.sportCategory == SportCategory.CYCLING &&
+                        meta.height > meta.width &&
+                        state.hudConfig.preset == HudPreset.INSTA360_SPORT
+                    ) {
                         HudPreset.REELS_VERTICAL
                     } else {
                         state.hudConfig.preset
@@ -289,6 +358,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { state ->
             val peakSec = highlight.timeSec.coerceIn(0.0, state.track.durationSec)
             val peakStr = formatDurationLabel(peakSec)
+            val displayLabel = if (state.isRunningMode && highlight.type == HighlightType.MAX_SPEED && highlight.paceLabel != null) {
+                "Fastest Pace"
+            } else {
+                highlight.type.label
+            }
+            val displayVal = if (state.isRunningMode && highlight.type == HighlightType.MAX_SPEED && highlight.paceLabel != null) {
+                highlight.paceLabel
+            } else {
+                highlight.valueLabel
+            }
 
             if (state.appMode == AppMode.STANDALONE_OVERLAY) {
                 val maxDur = state.track.durationSec.coerceAtLeast(2.0)
@@ -305,7 +384,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     standaloneEndSec = end,
                     previewPosSec = previewAt,
                     seekNonce = state.seekNonce + 1,
-                    snackbarMessage = "${highlight.type.label} (${highlight.valueLabel} @ $peakStr) — potong otomatis ${formatDurationLabel(start)} → ${formatDurationLabel(end)}"
+                    snackbarMessage = "$displayLabel ($displayVal @ $peakStr) — potong otomatis ${formatDurationLabel(start)} → ${formatDurationLabel(end)}"
                 )
             } else {
                 val vid = state.videoMetadata
@@ -327,7 +406,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             videoTrimEndSec = tEnd,
                             previewPosSec = relPos,
                             seekNonce = state.seekNonce + 1,
-                            snackbarMessage = "Lompat ke ${highlight.type.label} (${highlight.valueLabel} @ $peakStr) di video"
+                            snackbarMessage = "Lompat ke $displayLabel ($displayVal @ $peakStr) di video"
                         )
                     } else {
                         // Peak outside current sync offset: snap syncOffset so peak lands in middle of clip
@@ -335,10 +414,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val newSync = (peakSec - clipMid).coerceIn(-300.0, state.track.durationSec)
                         state.copy(
                             syncOffsetSec = newSync,
-                            syncStatusHint = "Disinkronkan ke ${highlight.type.label} ($peakStr)",
+                            syncStatusHint = "Disinkronkan ke $displayLabel ($peakStr)",
                             previewPosSec = state.activeClipDurationSec * 0.5,
                             seekNonce = state.seekNonce + 1,
-                            snackbarMessage = "Sync digeser ke ${highlight.type.label} (${highlight.valueLabel} @ $peakStr)"
+                            snackbarMessage = "Sync digeser ke $displayLabel ($displayVal @ $peakStr)"
                         )
                     }
                 } else {
@@ -347,7 +426,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         syncOffsetSec = 0.0,
                         previewPosSec = peakSec,
                         seekNonce = state.seekNonce + 1,
-                        snackbarMessage = "Preview di ${highlight.type.label}: ${highlight.valueLabel} @ $peakStr"
+                        snackbarMessage = "Preview di $displayLabel: $displayVal @ $peakStr"
                     )
                 }
             }
@@ -384,7 +463,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _uiState.update { it.copy(hudConfig = transform(it.hudConfig)) }
     }
 
-    fun setPreset(preset: HudPreset) = updateHudConfig { it.copy(preset = preset) }
+    fun setPreset(preset: HudPreset) {
+        _uiState.update { state ->
+            val updatedUnit = if (preset.isRunning && state.hudConfig.unit != SpeedUnit.PACE_MIN_KM) {
+                SpeedUnit.PACE_MIN_KM
+            } else {
+                state.hudConfig.unit
+            }
+            state.copy(
+                sportCategory = preset.category,
+                hudConfig = state.hudConfig.copy(preset = preset, unit = updatedUnit)
+            )
+        }
+    }
     fun setUnit(unit: SpeedUnit) = updateHudConfig { it.copy(unit = unit) }
     fun setAccent(accent: AccentPalette) = updateHudConfig { it.copy(accent = accent) }
 
