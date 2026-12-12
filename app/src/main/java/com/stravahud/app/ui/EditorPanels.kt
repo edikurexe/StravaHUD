@@ -75,6 +75,7 @@ import com.stravahud.app.ui.theme.InstaCyan
 import com.stravahud.app.ui.theme.StravaOrange
 import com.stravahud.app.ui.theme.TextPrimary
 import com.stravahud.app.ui.theme.TextSecondary
+import com.stravahud.app.video.VideoTimeAnchor
 import java.util.Locale
 import kotlin.math.roundToInt
 
@@ -355,11 +356,61 @@ fun MediaSyncTab(
                     Text(hint, color = TextSecondary, fontSize = 11.sp)
                 }
 
+                val videoMeta = state.videoMetadata
+                if (videoMeta?.creationEpochMs != null && state.track.sourceFormat != "DEMO") {
+                    Spacer(Modifier.height(6.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        FilterChip(
+                            selected = false,
+                            onClick = { vm.reapplyAutoSync() },
+                            label = { Text("Auto-Sync", fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = BgSurface,
+                                labelColor = InstaCyan
+                            )
+                        )
+                        FilterChip(
+                            selected = state.syncTimeAnchor == VideoTimeAnchor.START,
+                            onClick = { vm.setVideoTimestampAnchor(VideoTimeAnchor.START) },
+                            label = { Text("Tag = Awal", fontSize = 11.sp) },
+                            colors = FilterChipDefaults.filterChipColors(
+                                containerColor = BgSurface,
+                                selectedContainerColor = InstaCyan.copy(alpha = 0.22f),
+                                labelColor = TextSecondary,
+                                selectedLabelColor = InstaCyan
+                            )
+                        )
+                        if (videoMeta.durationMs >= 2_000L) {
+                            FilterChip(
+                                selected = state.syncTimeAnchor == VideoTimeAnchor.END,
+                                onClick = { vm.setVideoTimestampAnchor(VideoTimeAnchor.END) },
+                                label = {
+                                    Text(
+                                        String.format(Locale.US, "Tag = Akhir (-%.0fs)", videoMeta.durationMs / 1000.0),
+                                        fontSize = 11.sp
+                                    )
+                                },
+                                colors = FilterChipDefaults.filterChipColors(
+                                    containerColor = BgSurface,
+                                    selectedContainerColor = InstaCyan.copy(alpha = 0.22f),
+                                    labelColor = TextSecondary,
+                                    selectedLabelColor = InstaCyan
+                                )
+                            )
+                        }
+                    }
+                }
+
+                val minOffset = minOf(-30f, (state.syncOffsetSec - 10.0).toFloat())
+                    .coerceAtLeast(-maxOf(300f, state.videoFullDurationSec.toFloat()))
                 val maxOffset = state.track.durationSec.coerceAtLeast(10.0).toFloat()
                 Slider(
-                    value = state.syncOffsetSec.toFloat().coerceIn(-30f, maxOffset),
+                    value = state.syncOffsetSec.toFloat().coerceIn(minOffset, maxOffset),
                     onValueChange = { vm.setSyncOffset(it.toDouble()) },
-                    valueRange = -30f..maxOffset,
+                    valueRange = minOffset..maxOffset,
                     colors = SliderDefaults.colors(thumbColor = InstaCyan, activeTrackColor = InstaCyan)
                 )
 

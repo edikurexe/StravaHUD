@@ -21,6 +21,8 @@ import com.stravahud.app.video.ExportCompletedInfo
 import com.stravahud.app.video.VideoExporter
 import com.stravahud.app.video.VideoMetadata
 import com.stravahud.app.video.VideoMetadataHelper
+import com.stravahud.app.video.VideoSyncCalculator
+import com.stravahud.app.video.VideoTimeAnchor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,6 +48,7 @@ data class StudioUiState(
     val hudConfig: HudConfig = HudConfig(),
     val syncOffsetSec: Double = 0.0,
     val syncStatusHint: String? = null,
+    val syncTimeAnchor: VideoTimeAnchor = VideoTimeAnchor.START,
     val standaloneStartSec: Double = 0.0,
     val standaloneEndSec: Double = 30.0,
     val exportResolution: ExportResolution = ExportResolution.PORTRAIT_1080,
@@ -111,13 +114,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val track = TelemetryProcessor.loadFromUri(getApplication(), uri)
                 _uiState.update { state ->
-                    val autoSync = computeAutoSyncOffset(state.videoMetadata, track)
+                    val autoSync = VideoSyncCalculator.computeAutoSync(state.videoMetadata, track)
                     val recommendedMaxSpd = computeNiceMaxGaugeSpeed(track.maxSpeedMps * 3.6)
                     val initialEnd = min(30.0, track.durationSec).coerceAtLeast(min(5.0, track.durationSec))
                     state.copy(
                         track = track,
-                        syncOffsetSec = autoSync.first,
-                        syncStatusHint = autoSync.second,
+                        syncOffsetSec = autoSync.offsetSec,
+                        syncStatusHint = autoSync.statusHint,
+                        syncTimeAnchor = autoSync.usedAnchor,
                         standaloneStartSec = 0.0,
                         standaloneEndSec = initialEnd,
                         previewPosSec = 0.0,
@@ -220,7 +224,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val meta = VideoMetadataHelper.extract(getApplication(), uri)
                 val fullSec = (meta.durationMs / 1000.0).coerceAtLeast(1.0)
                 _uiState.update { state ->
-                    val autoSync = computeAutoSyncOffset(meta, state.track)
+                    val autoSync = VideoSyncCalculator.computeAutoSync(meta, state.track)
                     val autoPreset = if (
                         state.sportCategory == SportCategory.CYCLING &&
                         meta.height > meta.width &&
@@ -235,8 +239,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         videoMetadata = meta,
                         videoTrimStartSec = 0.0,
                         videoTrimEndSec = fullSec,
-                        syncOffsetSec = autoSync.first,
-                        syncStatusHint = autoSync.second,
+                        syncOffsetSec = autoSync.offsetSec,
+                        syncStatusHint = autoSync.statusHint,
+                        syncTimeAnchor = autoSync.usedAnchor,
                         hudConfig = state.hudConfig.copy(preset = autoPreset),
                         previewPosSec = 0.0,
                         seekNonce = state.seekNonce + 1,
@@ -300,13 +305,40 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun setSyncOffset(offsetSec: Double) {
         _uiState.update { state ->
-            val clamped = offsetSec.coerceIn(-300.0, state.track.durationSec)
+            val minNeg = -maxOf(300.0, state.videoFullDurationSec)
+            val clamped = offsetSec.coerceIn(minNeg, state.track.durationSec)
             state.copy(syncOffsetSec = clamped, syncStatusHint = "Sinkron manual")
         }
     }
 
     fun nudgeSync(deltaSec: Double) {
         setSyncOffset(_uiState.value.syncOffsetSec + deltaSec)
+    }
+
+    fun reapplyAutoSync() {
+        _uiState.update { state ->
+            val autoSync = VideoSyncCalculator.computeAutoSync(state.videoMetadata, state.track)
+            state.copy(
+                syncOffsetSec = autoSync.offsetSec,
+                syncStatusHint = autoSync.statusHint,
+                syncTimeAnchor = autoSync.usedAnchor
+            )
+        }
+    }
+
+    fun setVideoTimestampAnchor(anchor: VideoTimeAnchor) {
+        _uiState.update { state ->
+            val autoSync = VideoSyncCalculator.computeAutoSync(
+                video = state.videoMetadata,
+                track = state.track,
+                forcedAnchor = anchor
+            )
+            state.copy(
+                syncOffsetSec = autoSync.offsetSec,
+                syncStatusHint = autoSync.statusHint,
+                syncTimeAnchor = autoSync.usedAnchor
+            )
+        }
     }
 
     fun setStandaloneRange(startSec: Double, endSec: Double) {
@@ -557,18 +589,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     override fun onCleared() {
         super.onCleared()
         exporter.cancel()
-    }
-
-    private fun computeAutoSyncOffset(video: VideoMetadata?, track: TelemetryTrack): Pair<Double, String?> {
-        val vidTime = video?.creationEpochMs ?: return Pair(0.0, null)
-        if (track.sourceFormat == "DEMO" || track.startEpochMs <= 0L) return Pair(0.0, null)
-
-        val deltaSec = (vidTime - track.startEpochMs) / 1000.0
-        return if (deltaSec >= -60.0 && deltaSec <= track.durationSec + 60.0) {
-            Pair(deltaSec.coerceIn(0.0, track.durationSec), "Auto-sync cocok dari timestamp video!")
-        } else {
-            Pair(0.0, "Timestamp video berbeda tanggal — atur Sync Offset manual")
-        }
     }
 
     private fun computeNiceMaxGaugeSpeed(maxKmh: Double): Float {
