@@ -27,9 +27,11 @@ object TelemetryProcessor {
         }
 
         val ext = fileName.substringAfterLast('.', "").lowercase()
+        var activeIntervals: List<ActiveTimeInterval> = emptyList()
         val (format, trackName, rawPoints) = when {
             ext == "fit" || FitParser.isFitHeader(bytes) -> {
                 val res = FitParser.parse(bytes)
+                activeIntervals = res.activeIntervals
                 Triple("FIT", res.trackName ?: fileName.substringBeforeLast('.'), res.points)
             }
 
@@ -51,17 +53,20 @@ object TelemetryProcessor {
         return buildTrack(
             name = trackName.ifBlank { "Strava Activity" },
             sourceFormat = format,
-            rawPoints = rawPoints
+            rawPoints = rawPoints,
+            activeIntervals = activeIntervals
         )
     }
 
     fun buildTrack(
         name: String,
         sourceFormat: String,
-        rawPoints: List<RawTelemetryPoint>
+        rawPoints: List<RawTelemetryPoint>,
+        activeIntervals: List<ActiveTimeInterval> = emptyList()
     ): TelemetryTrack {
         val sorted = rawPoints.sortedBy { it.epochMs }
         val startEpochMs = sorted.first().epochMs
+        val mergedActiveIntervals = mergeActiveIntervalsSec(activeIntervals, startEpochMs)
 
         var lastLat = sorted.firstNotNullOfOrNull { it.lat } ?: 0.0
         var lastLon = sorted.firstNotNullOfOrNull { it.lon } ?: 0.0
@@ -70,6 +75,7 @@ object TelemetryProcessor {
 
         val n = sorted.size
         val times = DoubleArray(n)
+        val movingTimes = DoubleArray(n)
         val lats = DoubleArray(n)
         val lons = DoubleArray(n)
         val eles = DoubleArray(n)
@@ -80,6 +86,8 @@ object TelemetryProcessor {
         val elevGains = DoubleArray(n)
 
         var cumDist = 0.0
+        var cumMoving = 0.0
+        var activeIvCursor = 0
         var cumGain = 0.0
         var lastGainRefEle = lastEle
         var lastHeading = 0.0
@@ -106,9 +114,39 @@ object TelemetryProcessor {
                 }
                 cumDist = r.distanceM?.coerceAtLeast(cumDist) ?: (cumDist + stepDist)
 
-                val dt = (tSec - times[i - 1]).coerceAtLeast(0.0)
+                val tPrev = times[i - 1]
+                val dt = (tSec - tPrev).coerceAtLeast(0.0)
                 val computedSpd = if (dt > 0.05) stepDist / dt else 0.0
                 rawSpeeds[i] = (r.speedMps ?: computedSpd).coerceIn(0.0, 45.0)
+
+                val stepMoving = if (dt <= 0.0) {
+                    0.0
+                } else if (mergedActiveIntervals.isNotEmpty()) {
+                    while (activeIvCursor < mergedActiveIntervals.size &&
+                        mergedActiveIntervals[activeIvCursor].second <= tPrev
+                    ) {
+                        activeIvCursor++
+                    }
+                    var overlap = 0.0
+                    var k = activeIvCursor
+                    while (k < mergedActiveIntervals.size && mergedActiveIntervals[k].first < tSec) {
+                        val lo = max(mergedActiveIntervals[k].first, tPrev)
+                        val hi = min(mergedActiveIntervals[k].second, tSec)
+                        if (hi > lo) overlap += (hi - lo)
+                        k++
+                    }
+                    // Guard against un-evented long pauses inside a running FIT timer
+                    if (overlap > 15.0 && dt > 15.0 && (stepDist / dt) < 0.5) 0.0 else overlap
+                } else {
+                    val stepSpd = stepDist / dt
+                    val recSpd = r.speedMps ?: stepSpd
+                    if (dt > 10.0) {
+                        if (dt <= 60.0 && stepSpd >= 0.8) dt else 0.0
+                    } else {
+                        if (stepSpd >= 0.35 || recSpd >= 0.45) dt else 0.0
+                    }
+                }
+                cumMoving += stepMoving
 
                 if (hasGps && stepDist > 0.8) {
                     lastHeading = computeBearingDeg(lastLat, lastLon, lat, lon)
@@ -127,6 +165,7 @@ object TelemetryProcessor {
             }
 
             dists[i] = cumDist
+            movingTimes[i] = cumMoving
             elevGains[i] = cumGain
             headings[i] = lastHeading
             lastLat = lat
@@ -205,6 +244,7 @@ object TelemetryProcessor {
             points.add(
                 TelemetryPoint(
                     timeSec = times[i],
+                    movingTimeSec = movingTimes[i],
                     epochMs = r.epochMs,
                     lat = lats[i],
                     lon = lons[i],
@@ -228,8 +268,9 @@ object TelemetryProcessor {
         }
 
         val durationSec = points.last().timeSec.coerceAtLeast(1.0)
+        val movingDurationSec = if (cumMoving >= 1.0) cumMoving else durationSec
         val totalDistanceM = points.last().distanceM
-        val avgSpeed = totalDistanceM / durationSec
+        val avgSpeed = totalDistanceM / movingDurationSec
 
         val avgPower = if (powerCount > 0) (powerSum / powerCount).toInt() else 0
         val avgCadence = if (cadenceCount > 0) (cadenceSum / cadenceCount).toInt() else 0
@@ -257,6 +298,7 @@ object TelemetryProcessor {
             sourceFormat = sourceFormat,
             points = points,
             durationSec = durationSec,
+            movingDurationSec = movingDurationSec,
             totalDistanceM = totalDistanceM,
             maxSpeedMps = maxSpeed,
             avgSpeedMps = avgSpeed,
@@ -544,6 +586,7 @@ object TelemetryProcessor {
         val splits = mutableListOf<KmSplit>()
         var nextKm = 1
         var splitStartTime = points.first().timeSec
+        var splitStartMovingTime = points.first().movingTimeSec
         var splitStartEle = points.first().elevationM
         var splitStartDist = points.first().distanceM
         var hrSum = 0L
@@ -562,8 +605,10 @@ object TelemetryProcessor {
                 val segDist = (cur.distanceM - prev.distanceM).coerceAtLeast(1e-6)
                 val frac = ((targetDist - prev.distanceM) / segDist).coerceIn(0.0, 1.0)
                 val crossTime = prev.timeSec + (cur.timeSec - prev.timeSec) * frac
+                val crossMovingTime = prev.movingTimeSec + (cur.movingTimeSec - prev.movingTimeSec) * frac
                 val crossEle = prev.elevationM + (cur.elevationM - prev.elevationM) * frac
-                val splitDur = (crossTime - splitStartTime).coerceAtLeast(1.0)
+                val rawMovingDur = crossMovingTime - splitStartMovingTime
+                val splitDur = (if (rawMovingDur > 0.5) rawMovingDur else (crossTime - splitStartTime)).coerceAtLeast(1.0)
                 val kmDist = (targetDist - splitStartDist).coerceAtLeast(1.0)
                 val paceSecPerKm = splitDur / (kmDist / 1000.0)
 
@@ -580,6 +625,7 @@ object TelemetryProcessor {
                 )
 
                 splitStartTime = crossTime
+                splitStartMovingTime = crossMovingTime
                 splitStartEle = crossEle
                 splitStartDist = targetDist
                 hrSum = 0L
@@ -591,7 +637,8 @@ object TelemetryProcessor {
         // Include final partial split if runner covered at least 200m into the next km
         val last = points.last()
         val remDist = last.distanceM - splitStartDist
-        val remDur = last.timeSec - splitStartTime
+        val rawRemMoving = last.movingTimeSec - splitStartMovingTime
+        val remDur = if (rawRemMoving > 0.5) rawRemMoving else (last.timeSec - splitStartTime)
         if (remDist >= 200.0 && remDur >= 10.0) {
             val paceSecPerKm = remDur / (remDist / 1000.0)
             splits.add(
@@ -608,6 +655,37 @@ object TelemetryProcessor {
         }
 
         return splits
+    }
+
+    private fun mergeActiveIntervalsSec(
+        intervals: List<ActiveTimeInterval>,
+        startEpochMs: Long
+    ): List<Pair<Double, Double>> {
+        if (intervals.isEmpty()) return emptyList()
+        val relative = intervals
+            .mapNotNull { iv ->
+                val s = (iv.startEpochMs - startEpochMs) / 1000.0
+                val e = (iv.endEpochMs - startEpochMs) / 1000.0
+                if (e > s && e > 0.0) Pair(s.coerceAtLeast(0.0), e) else null
+            }
+            .sortedBy { it.first }
+        if (relative.isEmpty()) return emptyList()
+
+        val merged = ArrayList<Pair<Double, Double>>(relative.size)
+        var curStart = relative[0].first
+        var curEnd = relative[0].second
+        for (i in 1 until relative.size) {
+            val (s, e) = relative[i]
+            if (s <= curEnd) {
+                if (e > curEnd) curEnd = e
+            } else {
+                merged.add(Pair(curStart, curEnd))
+                curStart = s
+                curEnd = e
+            }
+        }
+        merged.add(Pair(curStart, curEnd))
+        return merged
     }
 
     private fun looksLikeTcx(bytes: ByteArray): Boolean {

@@ -199,17 +199,18 @@ fun MediaSyncTab(
                         t.totalDistanceM / 1000.0,
                         avgPaceStr,
                         t.totalElevationGainM.roundToInt(),
-                        formatDurationLabel(t.durationSec),
+                        formatDurationLabel(t.movingDurationSec),
                         splitInfo
                     )
                 } else {
                     String.format(
                         Locale.US,
-                        "%.2f km  •  Max %.1f km/h  •  +%dm elev  •  %s",
+                        "%.2f km  •  Avg %.1f km/h  •  Max %.1f km/h  •  +%dm elev  •  %s",
                         t.totalDistanceM / 1000.0,
+                        t.avgSpeedMps * 3.6,
                         t.maxSpeedMps * 3.6,
                         t.totalElevationGainM.roundToInt(),
-                        formatDurationLabel(t.durationSec)
+                        formatDurationLabel(t.movingDurationSec)
                     )
                 }
                 Text(summary, color = TextSecondary, fontSize = 12.sp)

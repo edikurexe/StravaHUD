@@ -368,7 +368,7 @@ class HudRenderer {
             parts.add(formatGrade(frame.gradePercent))
             frame.powerWatts?.let { if (config.showBiometrics) parts.add("⚡ ${it}W") }
             frame.cadenceRpm?.let { if (config.showBiometrics) parts.add("${it} RPM") }
-            parts.add(formatElapsed(frame.timeSec))
+            parts.add(formatElapsed(frame.movingTimeSec))
 
             val pillH = 54f * u
             val pillTop = curBottom - pillH
@@ -477,7 +477,7 @@ class HudRenderer {
                 Pair("DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}"),
                 Pair("ELEV", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}"),
                 Pair("GRADE", formatGrade(frame.gradePercent)),
-                Pair("TIME", formatElapsed(frame.timeSec))
+                Pair("TIME", formatElapsed(frame.movingTimeSec))
             )
 
             val innerLeft = statsLeft + 28f * u
@@ -540,7 +540,7 @@ class HudRenderer {
             valuePaint.textAlign = Paint.Align.LEFT
             valuePaint.textSize = 26f * u
             valuePaint.color = Color.WHITE
-            val text = "${formatElapsed(frame.timeSec)}   |   ${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°   |   ${formatClock(frame.epochMs)}"
+            val text = "${formatElapsed(frame.movingTimeSec)}   |   ${cardinalFromDeg(frame.headingDeg)} ${frame.headingDeg.roundToInt()}°   |   ${formatClock(frame.epochMs)}"
             canvas.drawText(text, margin, margin + 28f * u, valuePaint)
             clearDropShadow(valuePaint)
         }
@@ -707,7 +707,7 @@ class HudRenderer {
             drawStatCell(canvas, cursorX, barTop + 34f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 17f * u, 32f * u, Color.WHITE, u)
             drawStatCell(canvas, cursorX + colW, barTop + 34f * u, "ELEV GAIN", "+${formatElev(frame.elevationGainM, config.unit)} ${config.unit.shortElev}", 17f * u, 32f * u, Color.WHITE, u)
             drawStatCell(canvas, cursorX, barTop + 106f * u, "GRADE", formatGrade(frame.gradePercent), 17f * u, 30f * u, gradeColor(frame.gradePercent), u)
-            drawStatCell(canvas, cursorX + colW, barTop + 106f * u, "TIME", formatElapsed(frame.timeSec), 17f * u, 30f * u, Color.WHITE, u)
+            drawStatCell(canvas, cursorX + colW, barTop + 106f * u, "TIME", formatElapsed(frame.movingTimeSec), 17f * u, 30f * u, Color.WHITE, u)
         }
 
         // Biometrics row at bottom of card or above card
@@ -789,7 +789,7 @@ class HudRenderer {
         if (config.showTripStats) {
             val halfW = rightBoxW / 2f
             drawStatCell(canvas, contentLeft, dashTop + 34f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 15f * u, 28f * u, Color.WHITE, u)
-            drawStatCell(canvas, contentLeft + halfW, dashTop + 34f * u, "TIME", formatElapsed(frame.timeSec), 15f * u, 28f * u, Color.WHITE, u)
+            drawStatCell(canvas, contentLeft + halfW, dashTop + 34f * u, "TIME", formatElapsed(frame.movingTimeSec), 15f * u, 28f * u, Color.WHITE, u)
         }
 
         if (config.showBiometrics && (frame.heartRateBpm != null || frame.powerWatts != null || frame.cadenceRpm != null)) {
@@ -855,7 +855,7 @@ class HudRenderer {
                 tickerParts.add("${formatDistance(frame, config.unit)} ${config.unit.shortDist}")
                 tickerParts.add("${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}")
                 tickerParts.add(formatGrade(frame.gradePercent))
-                tickerParts.add(formatElapsed(frame.timeSec))
+                tickerParts.add(formatElapsed(frame.movingTimeSec))
             }
             if (config.showBiometrics) {
                 frame.heartRateBpm?.let { tickerParts.add("♥ $it") }
@@ -1437,13 +1437,13 @@ class HudRenderer {
                 drawStatCell(canvas, rightLeft + pad, top + 24f * u, "DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 14f * u, 25f * u, Color.WHITE, u)
                 drawStatCell(canvas, rightLeft + pad + colW, top + 24f * u, "GRADE", formatGrade(frame.gradePercent), 14f * u, 25f * u, gradeColor(frame.gradePercent), u)
                 drawStatCell(canvas, rightLeft + pad, top + 72f * u, "ELEV", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 14f * u, 24f * u, Color.WHITE, u)
-                drawStatCell(canvas, rightLeft + pad + colW, top + 72f * u, "TIME", formatElapsed(frame.timeSec), 14f * u, 24f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 72f * u, "TIME", formatElapsed(frame.movingTimeSec), 14f * u, 24f * u, Color.WHITE, u)
             } else {
                 val colW = innerW / 4f
                 drawStatCell(canvas, rightLeft + pad, top + 30f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 15f * u, 30f * u, Color.WHITE, u)
                 drawStatCell(canvas, rightLeft + pad + colW, top + 30f * u, "ELEVATION", "${formatElev(frame.elevationM, config.unit)} ${config.unit.shortElev}", 15f * u, 30f * u, Color.WHITE, u)
                 drawStatCell(canvas, rightLeft + pad + colW * 2f, top + 30f * u, "GRADE", formatGrade(frame.gradePercent), 15f * u, 30f * u, gradeColor(frame.gradePercent), u)
-                drawStatCell(canvas, rightLeft + pad + colW * 3f, top + 30f * u, "DURATION", formatElapsed(frame.timeSec), 15f * u, 30f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW * 3f, top + 30f * u, "DURATION", formatElapsed(frame.movingTimeSec), 15f * u, 30f * u, Color.WHITE, u)
             }
             cursorBottom = top - 12f * u
         }
@@ -1559,7 +1559,7 @@ class HudRenderer {
                     QuadTile(
                         label = "DISTANCE",
                         value = formatDistance(frame, config.unit),
-                        sub = "${config.unit.shortDist} · ${formatElapsed(frame.timeSec)}",
+                        sub = "${config.unit.shortDist} · ${formatElapsed(frame.movingTimeSec)}",
                         barColor = config.accent.colorInt,
                         valueColor = Color.WHITE
                     )
@@ -2275,13 +2275,13 @@ class HudRenderer {
             if (isPortrait) {
                 val colW = innerW / 2f
                 drawStatCell(canvas, rightLeft + pad, top + 24f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 13f * u, 26f * u, Color.WHITE, u)
-                drawStatCell(canvas, rightLeft + pad + colW, top + 24f * u, "TIME", formatElapsed(frame.timeSec), 13f * u, 26f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 24f * u, "TIME", formatElapsed(frame.movingTimeSec), 13f * u, 26f * u, Color.WHITE, u)
                 drawStatCell(canvas, rightLeft + pad, top + 78f * u, "AVG PACE", "$avgPaceStr /km", 13f * u, 24f * u, config.accent.colorInt, u)
                 drawStatCell(canvas, rightLeft + pad + colW, top + 78f * u, "ELEV GAIN", "+${formatElev(frame.elevationGainM, config.unit)} ${config.unit.shortElev}", 13f * u, 24f * u, Color.WHITE, u)
             } else {
                 val colW = innerW / 4f
                 drawStatCell(canvas, rightLeft + pad, top + 30f * u, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 14f * u, 30f * u, Color.WHITE, u)
-                drawStatCell(canvas, rightLeft + pad + colW, top + 30f * u, "ELAPSED", formatElapsed(frame.timeSec), 14f * u, 30f * u, Color.WHITE, u)
+                drawStatCell(canvas, rightLeft + pad + colW, top + 30f * u, "TIME", formatElapsed(frame.movingTimeSec), 14f * u, 30f * u, Color.WHITE, u)
                 drawStatCell(canvas, rightLeft + pad + colW * 2f, top + 30f * u, "AVG PACE", avgPaceStr, 14f * u, 30f * u, config.accent.colorInt, u)
                 drawStatCell(canvas, rightLeft + pad + colW * 3f, top + 30f * u, "ELEV GAIN", "+${formatElev(frame.elevationGainM, config.unit)} ${config.unit.shortElev}", 14f * u, 30f * u, Color.WHITE, u)
             }
@@ -2498,7 +2498,7 @@ class HudRenderer {
                 bigNumPaint.textAlign = Paint.Align.LEFT
                 bigNumPaint.color = Color.WHITE
                 bigNumPaint.textSize = 56f * u
-                drawCrispText(canvas, formatElapsed(frame.timeSec), margin, cursorY, bigNumPaint)
+                drawCrispText(canvas, formatElapsed(frame.movingTimeSec), margin, cursorY, bigNumPaint)
                 clearDropShadow(bigNumPaint)
 
                 if (config.showElevationGraph) {
@@ -2608,7 +2608,7 @@ class HudRenderer {
                 bigNumPaint.textAlign = Paint.Align.LEFT
                 bigNumPaint.color = Color.WHITE
                 bigNumPaint.textSize = 76f * u
-                drawCrispText(canvas, formatElapsed(frame.timeSec), x, cursorY, bigNumPaint)
+                drawCrispText(canvas, formatElapsed(frame.movingTimeSec), x, cursorY, bigNumPaint)
                 clearDropShadow(bigNumPaint)
             }
 
@@ -2644,7 +2644,7 @@ class HudRenderer {
         // Top-Left: TV Race Broadcast Live Clock Bug
         if (config.showCompassClock) {
             val pillH = 48f * u
-            val raceClock = formatElapsed(frame.timeSec)
+            val raceClock = formatElapsed(frame.movingTimeSec)
             val pillW = 278f * u
             drawGlassCard(canvas, margin, margin, margin + pillW, margin + pillH, 10f * u, tickerOpacity, u)
             // Red LIVE indicator dot
@@ -2732,7 +2732,7 @@ class HudRenderer {
                 val rowY = tickerTop + 104f * u
                 drawStatCell(canvas, margin + padX, rowY, "DIST", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 12f * u, 23f * u, Color.WHITE, u)
                 drawStatCell(canvas, margin + padX + colW, rowY, "AVG PACE", formatPace(frame.avgPaceSecPerKm), 12f * u, 23f * u, accent, u)
-                drawStatCell(canvas, margin + padX + colW * 2f, rowY, "TIME", formatElapsed(frame.timeSec), 12f * u, 23f * u, Color.WHITE, u)
+                drawStatCell(canvas, margin + padX + colW * 2f, rowY, "TIME", formatElapsed(frame.movingTimeSec), 12f * u, 23f * u, Color.WHITE, u)
                 drawStatCell(canvas, margin + padX + colW * 3f, rowY, "GAIN", "+${formatElev(frame.elevationGainM, config.unit)}${config.unit.shortElev.lowercase()}", 12f * u, 23f * u, Color.WHITE, u)
             }
         } else {
@@ -2766,7 +2766,7 @@ class HudRenderer {
                 val rowY = tickerTop + 34f * u
                 drawStatCell(canvas, x, rowY, "DISTANCE", "${formatDistance(frame, config.unit)} ${config.unit.shortDist}", 14f * u, 30f * u, Color.WHITE, u)
                 drawStatCell(canvas, x + colW, rowY, "AVG PACE", formatPace(frame.avgPaceSecPerKm), 14f * u, 30f * u, accent, u)
-                drawStatCell(canvas, x + colW * 2f, rowY, "ELAPSED", formatElapsed(frame.timeSec), 14f * u, 30f * u, Color.WHITE, u)
+                drawStatCell(canvas, x + colW * 2f, rowY, "TIME", formatElapsed(frame.movingTimeSec), 14f * u, 30f * u, Color.WHITE, u)
                 drawStatCell(canvas, x + colW * 3f, rowY, "ELEV GAIN", "+${formatElev(frame.elevationGainM, config.unit)} ${config.unit.shortElev}", 14f * u, 30f * u, Color.WHITE, u)
             }
 
@@ -2966,7 +2966,7 @@ class HudRenderer {
                 QuadTile(
                     label = "DIST / GAIN",
                     value = "${formatDistance(frame, config.unit)} ${config.unit.shortDist}",
-                    sub = "+${formatElev(frame.elevationGainM, config.unit)}${config.unit.shortElev.lowercase()} · ${formatElapsed(frame.timeSec)}",
+                    sub = "+${formatElev(frame.elevationGainM, config.unit)}${config.unit.shortElev.lowercase()} · ${formatElapsed(frame.movingTimeSec)}",
                     barColor = Color.parseColor("#30D158"),
                     valueColor = Color.WHITE
                 )
@@ -3123,7 +3123,7 @@ class HudRenderer {
             val col4Val = if (frame.heartRateBpm != null && config.showBiometrics) {
                 "♥ ${frame.heartRateBpm}"
             } else {
-                formatElapsed(frame.timeSec)
+                formatElapsed(frame.movingTimeSec)
             }
             val col4Color = if (frame.heartRateBpm != null && config.showBiometrics) {
                 hrZoneColor(hrZoneIndex(frame.heartRateBpm))

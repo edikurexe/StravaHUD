@@ -2,6 +2,15 @@ package com.stravahud.app.telemetry
 
 import kotlin.math.abs
 
+/**
+ * Active (non-paused) timer interval in Unix epoch milliseconds, typically decoded from
+ * FIT Event (msg #21) timer START / STOP_ALL messages.
+ */
+data class ActiveTimeInterval(
+    val startEpochMs: Long,
+    val endEpochMs: Long
+)
+
 data class RawTelemetryPoint(
     val epochMs: Long,
     val lat: Double? = null,
@@ -18,6 +27,7 @@ data class RawTelemetryPoint(
 
 data class TelemetryPoint(
     val timeSec: Double,
+    val movingTimeSec: Double = timeSec,
     val epochMs: Long,
     val lat: Double,
     val lon: Double,
@@ -38,6 +48,7 @@ data class TelemetryPoint(
 
 data class TelemetryFrame(
     val timeSec: Double,
+    val movingTimeSec: Double = timeSec,
     val epochMs: Long,
     val progress: Float,
     val lat: Double,
@@ -134,6 +145,7 @@ data class TelemetryTrack(
     val sourceFormat: String,
     val points: List<TelemetryPoint>,
     val durationSec: Double,
+    val movingDurationSec: Double = durationSec,
     val totalDistanceM: Double,
     val maxSpeedMps: Double,
     val avgSpeedMps: Double,
@@ -166,6 +178,7 @@ data class TelemetryTrack(
         if (points.isEmpty()) {
             return TelemetryFrame(
                 timeSec = 0.0,
+                movingTimeSec = 0.0,
                 epochMs = startEpochMs,
                 progress = 0f,
                 lat = 0.0,
@@ -216,11 +229,17 @@ data class TelemetryTrack(
         val lon = lerp(p0.lon, p1.lon, f)
         val (nx, ny) = mapProjection.project(lat, lon)
         val dist = lerp(p0.distanceM, p1.distanceM, f)
-        val elapsed = t.coerceAtLeast(1.0)
-        val avgSpd = if (dist > 0.0) dist / elapsed else avgSpeedMps
+        val movingTime = lerp(p0.movingTimeSec, p1.movingTimeSec, f)
+        val avgSpd = if (dist > 0.0) {
+            val denom = if (movingTime > 0.5) movingTime.coerceAtLeast(1.0) else t.coerceAtLeast(1.0)
+            dist / denom
+        } else {
+            avgSpeedMps
+        }
 
         return TelemetryFrame(
             timeSec = t,
+            movingTimeSec = movingTime,
             epochMs = (p0.epochMs + ((p1.epochMs - p0.epochMs) * f).toLong()),
             progress = if (durationSec > 0.0) (t / durationSec).toFloat().coerceIn(0f, 1f) else 0f,
             lat = lat,
@@ -247,9 +266,11 @@ data class TelemetryTrack(
 
     private fun pointToFrame(p: TelemetryPoint, progress: Float): TelemetryFrame {
         val (nx, ny) = mapProjection.project(p.lat, p.lon)
-        val avgSpd = if (p.timeSec > 1.0) p.distanceM / p.timeSec else p.speedMps
+        val effectiveMoving = if (p.movingTimeSec >= 1.0) p.movingTimeSec else p.timeSec
+        val avgSpd = if (effectiveMoving > 1.0 && p.distanceM > 0.0) p.distanceM / effectiveMoving else p.speedMps
         return TelemetryFrame(
             timeSec = p.timeSec,
+            movingTimeSec = p.movingTimeSec,
             epochMs = p.epochMs,
             progress = progress,
             lat = p.lat,

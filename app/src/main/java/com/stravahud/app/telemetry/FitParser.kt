@@ -12,6 +12,14 @@ object FitParser {
 
     private const val GLOBAL_MSG_SESSION = 18
     private const val GLOBAL_MSG_RECORD = 20
+    private const val GLOBAL_MSG_EVENT = 21
+
+    private const val EVENT_TIMER = 0
+    private const val EVENT_TYPE_START = 0
+    private const val EVENT_TYPE_STOP = 1
+    private const val EVENT_TYPE_STOP_ALL = 4
+    private const val EVENT_TYPE_STOP_DISABLE = 8
+    private const val EVENT_TYPE_STOP_DISABLE_ALL = 9
 
     private data class FieldDef(
         val fieldNum: Int,
@@ -28,7 +36,8 @@ object FitParser {
 
     data class ParseResult(
         val trackName: String?,
-        val points: List<RawTelemetryPoint>
+        val points: List<RawTelemetryPoint>,
+        val activeIntervals: List<ActiveTimeInterval> = emptyList()
     )
 
     fun isFitHeader(bytes: ByteArray): Boolean {
@@ -52,8 +61,27 @@ object FitParser {
 
         val localDefs = arrayOfNulls<MessageDef>(16)
         val points = ArrayList<RawTelemetryPoint>(1024)
+        val activeIntervals = ArrayList<ActiveTimeInterval>()
+        var timerRunning = false
+        var timerStartEpochMs = 0L
         var sportName: String? = null
         var lastTimestampSec = 0L
+
+        fun handleTimerEvent(epochMs: Long, isStart: Boolean) {
+            if (isStart) {
+                if (!timerRunning) {
+                    timerRunning = true
+                    timerStartEpochMs = epochMs
+                }
+            } else {
+                if (timerRunning) {
+                    timerRunning = false
+                    if (epochMs > timerStartEpochMs) {
+                        activeIntervals.add(ActiveTimeInterval(timerStartEpochMs, epochMs))
+                    }
+                }
+            }
+        }
 
         var pos = headerSize
         while (pos < dataEnd) {
@@ -67,9 +95,16 @@ object FitParser {
                 lastTimestampSec += delta
 
                 val def = localDefs[localMsgType] ?: break
-                pos = readDataRecord(bytes, pos, dataEnd, def, lastTimestampSec, points) { sport ->
-                    if (sportName == null) sportName = sport
-                }
+                pos = readDataRecord(
+                    bytes = bytes,
+                    startPos = pos,
+                    dataEnd = dataEnd,
+                    def = def,
+                    fallbackTimestampSec = lastTimestampSec,
+                    points = points,
+                    onTimerEvent = ::handleTimerEvent,
+                    onSport = { sport -> if (sportName == null) sportName = sport }
+                )
             } else if ((header and 0x40) != 0) {
                 // Definition Message
                 val hasDevFields = (header and 0x20) != 0
@@ -122,12 +157,24 @@ object FitParser {
                     fallbackTimestampSec = lastTimestampSec,
                     points = points,
                     onTimestamp = { ts -> lastTimestampSec = ts },
+                    onTimerEvent = ::handleTimerEvent,
                     onSport = { sport -> if (sportName == null) sportName = sport }
                 )
             }
         }
 
-        return ParseResult(trackName = sportName, points = points)
+        if (timerRunning && points.isNotEmpty()) {
+            val lastEpochMs = points.maxOf { it.epochMs }
+            if (lastEpochMs > timerStartEpochMs) {
+                activeIntervals.add(ActiveTimeInterval(timerStartEpochMs, lastEpochMs))
+            }
+        }
+
+        return ParseResult(
+            trackName = sportName,
+            points = points,
+            activeIntervals = activeIntervals
+        )
     }
 
     private fun readDataRecord(
@@ -138,6 +185,7 @@ object FitParser {
         fallbackTimestampSec: Long,
         points: MutableList<RawTelemetryPoint>,
         onTimestamp: ((Long) -> Unit)? = null,
+        onTimerEvent: ((Long, Boolean) -> Unit)? = null,
         onSport: (String) -> Unit
     ): Int {
         var pos = startPos
@@ -256,6 +304,46 @@ object FitParser {
                             temperatureC = temp
                         )
                     )
+                }
+            }
+
+            GLOBAL_MSG_EVENT -> {
+                var tsSec = fallbackTimestampSec
+                var eventCode = -1
+                var eventType = -1
+                for (field in def.fields) {
+                    val fPos = pos
+                    pos += field.size
+                    val be = def.isBigEndian
+                    when (field.fieldNum) {
+                        253 -> if (field.size == 4) {
+                            val raw = readU32(bytes, fPos, be)
+                            if (raw != 0xFFFFFFFFL && raw > 0L) {
+                                tsSec = raw
+                                onTimestamp?.invoke(raw)
+                            }
+                        }
+
+                        0 -> if (field.size == 1) {
+                            eventCode = bytes[fPos].toInt() and 0xFF
+                        }
+
+                        1 -> if (field.size == 1) {
+                            eventType = bytes[fPos].toInt() and 0xFF
+                        }
+                    }
+                }
+                pos += def.devFieldTotalBytes
+
+                if (eventCode == EVENT_TIMER && tsSec > 0L) {
+                    val epochMs = (tsSec + FIT_EPOCH_OFFSET_SEC) * 1000L
+                    when (eventType) {
+                        EVENT_TYPE_START -> onTimerEvent?.invoke(epochMs, true)
+                        EVENT_TYPE_STOP,
+                        EVENT_TYPE_STOP_ALL,
+                        EVENT_TYPE_STOP_DISABLE,
+                        EVENT_TYPE_STOP_DISABLE_ALL -> onTimerEvent?.invoke(epochMs, false)
+                    }
                 }
             }
 

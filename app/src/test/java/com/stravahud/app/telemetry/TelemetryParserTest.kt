@@ -107,6 +107,150 @@ class TelemetryParserTest {
     }
 
     @Test
+    fun fitParserDecodesTimerEventsAndExcludesPauseFromAvgSpeed() {
+        val data = ArrayList<Byte>()
+
+        // Definition local 0: global msg 20 (Record), little endian, 3 fields:
+        // field 253 (timestamp, 4B uint32), field 5 (distance cm, 4B uint32), field 73 (enhanced_speed mm/s, 4B uint32)
+        data.add(0x40.toByte())
+        data.add(0x00)
+        data.add(0x00)
+        data.add(20); data.add(0)
+        data.add(3)
+        data.add(253.toByte()); data.add(4); data.add(0x86.toByte())
+        data.add(5); data.add(4); data.add(0x86.toByte())
+        data.add(73); data.add(4); data.add(0x86.toByte())
+
+        // Definition local 1: global msg 21 (Event), little endian, 3 fields:
+        // field 253 (timestamp, 4B uint32), field 0 (event, 1B enum), field 1 (event_type, 1B enum)
+        data.add(0x41.toByte())
+        data.add(0x00)
+        data.add(0x00)
+        data.add(21); data.add(0)
+        data.add(3)
+        data.add(253.toByte()); data.add(4); data.add(0x86.toByte())
+        data.add(0); data.add(1); data.add(0x00)
+        data.add(1); data.add(1); data.add(0x00)
+
+        fun addU32LE(v: Int) {
+            data.add((v and 0xFF).toByte())
+            data.add(((v ushr 8) and 0xFF).toByte())
+            data.add(((v ushr 16) and 0xFF).toByte())
+            data.add(((v ushr 24) and 0xFF).toByte())
+        }
+
+        fun addRecord(ts: Int, distCm: Int, spdMmPerSec: Int) {
+            data.add(0x00)
+            addU32LE(ts)
+            addU32LE(distCm)
+            addU32LE(spdMmPerSec)
+        }
+
+        fun addTimerEvent(ts: Int, eventType: Int) {
+            data.add(0x01)
+            addU32LE(ts)
+            data.add(0) // timer event
+            data.add(eventType.toByte())
+        }
+
+        val baseTs = 1_100_000_000
+        // Leg 1: 0..100s at 7.0 m/s (25.2 km/h) -> 700m
+        addTimerEvent(baseTs, 0) // START
+        for (s in 0..100) {
+            addRecord(baseTs + s, s * 700, 7_000)
+        }
+        addTimerEvent(baseTs + 100, 4) // STOP_ALL
+        // 2 trailing stopped records after STOP_ALL (like RideComp)
+        addRecord(baseTs + 101, 70_000, 200)
+        addRecord(baseTs + 102, 70_000, 100)
+
+        // 1000s cafe stop (102..1102s)
+        addTimerEvent(baseTs + 1102, 0) // START
+        // Leg 2: 1102..1202s at 7.0 m/s (25.2 km/h) -> 700..1400m
+        for (s in 0..100) {
+            addRecord(baseTs + 1102 + s, 70_000 + s * 700, 7_000)
+        }
+        addTimerEvent(baseTs + 1202, 4) // STOP_ALL
+
+        val dataSize = data.size
+        val full = ByteArray(14 + dataSize + 2)
+        full[0] = 14
+        full[1] = 0x20
+        full[2] = 0x08; full[3] = 0x08
+        full[4] = (dataSize and 0xFF).toByte()
+        full[5] = ((dataSize ushr 8) and 0xFF).toByte()
+        full[6] = ((dataSize ushr 16) and 0xFF).toByte()
+        full[7] = ((dataSize ushr 24) and 0xFF).toByte()
+        full[8] = '.'.code.toByte()
+        full[9] = 'F'.code.toByte()
+        full[10] = 'I'.code.toByte()
+        full[11] = 'T'.code.toByte()
+        for (i in data.indices) full[14 + i] = data[i]
+
+        val parsed = FitParser.parse(full)
+        assertEquals(2, parsed.activeIntervals.size)
+
+        val track = TelemetryProcessor.buildTrack(
+            name = "Ride Pause Test",
+            sourceFormat = "FIT",
+            rawPoints = parsed.points,
+            activeIntervals = parsed.activeIntervals
+        )
+        assertEquals(1202.0, track.durationSec, 1e-3)
+        assertEquals(200.0, track.movingDurationSec, 1.0)
+        assertEquals(25.2, track.avgSpeedMps * 3.6, 0.2)
+
+        // Halfway through leg 2: elapsed=1152s, moving=150s, dist=1050m -> avg must stay ~25.2 km/h
+        val leg2Mid = track.sampleAt(1152.0)
+        assertEquals(150.0, leg2Mid.movingTimeSec, 1.0)
+        assertEquals(25.2, leg2Mid.avgSpeedKmh, 0.3)
+
+        // During the cafe pause (t=600s): moving time frozen at 100s, avg stays ~25.2 km/h
+        val midPause = track.sampleAt(600.0)
+        assertEquals(100.0, midPause.movingTimeSec, 1.0)
+        assertEquals(25.2, midPause.avgSpeedKmh, 0.3)
+
+        // KM 1 split crossed during leg 2: split pace uses moving time (~142.9 s/km), not elapsed (~1143 s/km)
+        assertTrue(track.kmSplits.isNotEmpty())
+        assertEquals(142.9, track.kmSplits[0].paceSecPerKm, 2.0)
+    }
+
+    @Test
+    fun gpxFallbackMovingTimeExcludesLongPauses() {
+        val baseEpoch = 1_700_000_000_000L
+        val raw = ArrayList<RawTelemetryPoint>()
+        // 0..100s moving at 7.0 m/s -> 700m
+        for (s in 0..100) {
+            raw.add(
+                RawTelemetryPoint(
+                    epochMs = baseEpoch + s * 1000L,
+                    distanceM = s * 7.0,
+                    speedMps = 7.0
+                )
+            )
+        }
+        // 600s pause gap, then 700..800s moving at 7.0 m/s -> 700..1400m
+        for (s in 1..100) {
+            raw.add(
+                RawTelemetryPoint(
+                    epochMs = baseEpoch + (700 + s) * 1000L,
+                    distanceM = 700.0 + s * 7.0,
+                    speedMps = 7.0
+                )
+            )
+        }
+
+        val track = TelemetryProcessor.buildTrack(
+            name = "GPX Pause Test",
+            sourceFormat = "GPX",
+            rawPoints = raw
+        )
+        assertEquals(800.0, track.durationSec, 1e-3)
+        assertEquals(200.0, track.movingDurationSec, 2.0)
+        assertEquals(25.2, track.avgSpeedMps * 3.6, 0.3)
+    }
+
+    @Test
     fun haversineComputesReasonableDistance() {
         // ~111.195m per 0.001 deg latitude
         val d = TelemetryProcessor.haversineMeters(-6.800, 107.600, -6.801, 107.600)
